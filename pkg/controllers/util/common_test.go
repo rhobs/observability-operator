@@ -47,6 +47,9 @@ func TestCommonLabelsAreValidForLongNames(t *testing.T) {
 		{name: "common", labels: func(obj *corev1.ServiceAccount) map[string]string {
 			return AddCommonLabels(obj, longName).GetLabels()
 		}},
+		{name: "managed", labels: func(obj *corev1.ServiceAccount) map[string]string {
+			return AddManagedLabels(obj).GetLabels()
+		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			labels := tt.labels(&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: longName}})

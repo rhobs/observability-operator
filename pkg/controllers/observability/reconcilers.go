@@ -72,12 +72,6 @@ func getReconcilers(ctx context.Context, k8sReader client.Reader, instance *obsv
 		ownedObjects = append(ownedObjects, inventory...)
 		desiredObjects = append(desiredObjects, desired...)
 	}
-	desiredObjects = append(desiredObjects, shared.desired...)
-	// Shared cleanup can affect multiple capabilities; defer it until every
-	// per-installer plan succeeds. Healthy capabilities still clean up their own inventory.
-	if len(planErrors) == 0 {
-		ownedObjects = append(ownedObjects, shared.owned...)
-	}
 
 	// Install operators and instances
 	for _, operator := range shared.operators {
@@ -88,10 +82,15 @@ func getReconcilers(ctx context.Context, k8sReader client.Reader, instance *obsv
 	}
 	installedObjects := map[string]client.Object{}
 	for _, obj := range desiredObjects {
-		// A deleting installer must not hold its finalizer while applying
-		// resources requested by other installers. Their reconciles apply them.
+		reconcilers = append(reconcilers, reconciler.NewUpdater(obj, instance))
+		installedObjects[gvkNameIdentifier(obj)] = obj
+	}
+	// Shared resources are not owned by this installer; see SharedUpdater. A
+	// deleting installer must not hold its finalizer while applying resources
+	// requested by other installers; their reconciles apply them.
+	for _, obj := range shared.desired {
 		if instance.DeletionTimestamp == nil {
-			reconcilers = append(reconcilers, reconciler.NewUpdater(obj, instance))
+			reconcilers = append(reconcilers, reconciler.NewSharedUpdater(obj, k8sReader))
 		}
 		installedObjects[gvkNameIdentifier(obj)] = obj
 	}
@@ -100,6 +99,16 @@ func getReconcilers(ctx context.Context, k8sReader client.Reader, instance *obsv
 	for _, obj := range ownedObjects {
 		if installedObjects[gvkNameIdentifier(obj)] == nil {
 			reconcilers = append(reconcilers, missingCRDDeleter{reconciler.NewDeleter(obj)})
+		}
+	}
+	// Shared cleanup can affect multiple capabilities; defer it until every
+	// per-installer plan succeeds. Healthy capabilities still clean up their own
+	// inventory. Only resources managed by COO are deleted.
+	if len(planErrors) == 0 {
+		for _, obj := range shared.owned {
+			if installedObjects[gvkNameIdentifier(obj)] == nil {
+				reconcilers = append(reconcilers, reconciler.NewGuardedDeleter(obj, util.ResourceLabel, util.OpName))
+			}
 		}
 	}
 	// Delete CSV explicitly because it is not deleted when the subscription is deleted.

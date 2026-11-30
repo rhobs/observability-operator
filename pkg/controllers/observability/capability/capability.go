@@ -76,10 +76,13 @@ type Capability interface {
 	Desired(context.Context, *obsv1alpha1.ObservabilityInstaller, client.Reader) ([]client.Object, error)
 
 	// SharedInventory lists every resource the capability may share between
-	// installers, such as a cluster-scoped UIPlugin. Shared resources not
-	// desired by any installer are deleted only when all per-installer plans
-	// succeed. It must not depend on any installer, so the list is complete
-	// even when no installer exists. Only identity is used.
+	// installers, such as a cluster-scoped UIPlugin. Shared resources are
+	// created when missing, but only those labelled
+	// app.kubernetes.io/managed-by=observability-operator are updated or
+	// deleted, so a user-created resource with the same name is never touched.
+	// Shared resources not desired by any installer are deleted only when all
+	// per-installer plans succeed. The list must not depend on any installer,
+	// so it is complete even when no installer exists. Only identity is used.
 	SharedInventory() []client.Object
 
 	// SharedDesired returns the shared resources the given installer needs.

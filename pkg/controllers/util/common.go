@@ -23,6 +23,16 @@ func AddCommonLabels(obj client.Object, name string) client.Object {
 	})
 }
 
+// AddManagedLabels adds the common labels except part-of. It is for resources
+// that are not part of any single owner, such as resources shared between
+// several owners.
+func AddManagedLabels(obj client.Object) client.Object {
+	return addMissingLabels(obj, map[string]string{
+		NameLabel:     LabelValue(obj.GetName()),
+		ResourceLabel: OpName,
+	})
+}
+
 // LabelValue returns a valid label value for an object name. Object names can
 // be longer than the 63-character label value limit, for example when derived
 // from a user-provided custom resource name. Longer names are truncated and

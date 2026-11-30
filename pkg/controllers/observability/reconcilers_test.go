@@ -25,6 +25,7 @@ import (
 	obsv1alpha1 "github.com/rhobs/observability-operator/pkg/apis/observability/v1alpha1"
 	uiv1alpha1 "github.com/rhobs/observability-operator/pkg/apis/uiplugin/v1alpha1"
 	"github.com/rhobs/observability-operator/pkg/controllers/observability/capability"
+	"github.com/rhobs/observability-operator/pkg/controllers/util"
 	"github.com/rhobs/observability-operator/pkg/reconciler"
 )
 
@@ -281,6 +282,13 @@ func TestGetReconcilers(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			mockClient := test.mockClient()
+			// Shared UIPlugin cleanup is label-guarded: the plugin is read, and
+			// deleted only because it carries COO's managed-by label.
+			mockClient.On("Get", context.Background(), mock.Anything, mock.IsType(&uiv1alpha1.UIPlugin{}), mock.Anything).
+				Run(func(args mock.Arguments) {
+					args.Get(2).(*uiv1alpha1.UIPlugin).SetLabels(map[string]string{util.ResourceLabel: util.OpName})
+				}).Return(nil).Maybe()
+			mockClient.On("Delete", context.Background(), mock.IsType(&uiv1alpha1.UIPlugin{}), mock.Anything).Return(nil).Maybe()
 
 			reconcilers, err := getReconcilers(context.Background(), mockClient, test.instance, capabilities(Options{
 				COONamespace: "operators",
