@@ -1,6 +1,7 @@
 package monitoringstack
 
 import (
+	"strings"
 	"testing"
 
 	monv1 "github.com/rhobs/obo-prometheus-operator/pkg/apis/monitoring/v1"
@@ -10,9 +11,20 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/validation"
 
 	stack "github.com/rhobs/observability-operator/pkg/apis/monitoring/v1alpha1"
+	"github.com/rhobs/observability-operator/pkg/controllers/util"
 )
+
+func TestPodLabelsAreValidForLongNames(t *testing.T) {
+	msName := strings.Repeat("m", 100)
+	labels := podLabels("prometheus", msName)
+	assert.Equal(t, util.LabelValue(msName), labels[util.PartOfLabel])
+	for key, value := range labels {
+		assert.Assert(t, len(validation.IsValidLabelValue(value)) == 0, "label %s=%s", key, value)
+	}
+}
 
 func TestStorageSpec(t *testing.T) {
 	validPVCSpec := &corev1.PersistentVolumeClaimSpec{

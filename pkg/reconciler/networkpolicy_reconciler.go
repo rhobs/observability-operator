@@ -2,7 +2,6 @@ package reconciler
 
 import (
 	"context"
-	"crypto/sha256"
 	"fmt"
 
 	networkingv1 "k8s.io/api/networking/v1"
@@ -58,7 +57,6 @@ func (r networkPolicyReconciler) Reconcile(ctx context.Context, c client.Client,
 	}
 	desired.SetGroupVersionKind(networkingv1.SchemeGroupVersion.WithKind("NetworkPolicy"))
 	util.AddCommonLabels(desired, r.resourceOwner.GetName())
-	desired.Labels["app.kubernetes.io/name"] = networkPolicyNameLabelValue(desired.Name)
 
 	current := &networkingv1.NetworkPolicy{}
 	err := c.Get(ctx, key, current)
@@ -110,19 +108,6 @@ func (r networkPolicyReconciler) Reconcile(ctx context.Context, c client.Client,
 		return fmt.Errorf("NetworkPolicy %s: failed to apply: %w", key, err)
 	}
 	return nil
-}
-
-// networkPolicyNameLabelValue returns a valid Kubernetes label value for the
-// policy name. Policy names can be longer than the 63-character label-value
-// limit when they are derived from a user-provided custom resource name.
-func networkPolicyNameLabelValue(name string) string {
-	const maxLength = 63
-	if len(name) <= maxLength {
-		return name
-	}
-
-	hash := sha256.Sum256([]byte(name))
-	return fmt.Sprintf("%s-%x", name[:maxLength-9], hash[:4])
 }
 
 func checkNetworkPolicyController(policy *networkingv1.NetworkPolicy, expected metav1.OwnerReference) error {

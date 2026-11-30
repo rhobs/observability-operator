@@ -301,7 +301,7 @@ func New(ctx context.Context, cfg *OperatorConfiguration) (*Operator, error) {
 			// can be scraped by the OCP in-cluster
 			// stack
 			&v1.Service{}: cache.ByObject{
-				Label: labels.SelectorFromSet(map[string]string{"app.kubernetes.io/name": ctrlutil.OpName}),
+				Label: labels.SelectorFromSet(map[string]string{ctrlutil.NameLabel: ctrlutil.OpName}),
 			},
 		},
 	}

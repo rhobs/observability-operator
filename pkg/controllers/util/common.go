@@ -1,29 +1,51 @@
 package util
 
 import (
+	"crypto/sha256"
+	"fmt"
+
+	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const (
 	ResourceLabel = "app.kubernetes.io/managed-by"
+	PartOfLabel   = "app.kubernetes.io/part-of"
+	NameLabel     = "app.kubernetes.io/name"
 	OpName        = "observability-operator"
 )
 
 func AddCommonLabels(obj client.Object, name string) client.Object {
-	labels := obj.GetLabels()
-	want := map[string]string{
-		"app.kubernetes.io/part-of": name,
-		"app.kubernetes.io/name":    obj.GetName(),
-		ResourceLabel:               OpName,
+	return addMissingLabels(obj, map[string]string{
+		PartOfLabel:   LabelValue(name),
+		NameLabel:     LabelValue(obj.GetName()),
+		ResourceLabel: OpName,
+	})
+}
+
+// LabelValue returns a valid label value for an object name. Object names can
+// be longer than the 63-character label value limit, for example when derived
+// from a user-provided custom resource name. Longer names are truncated and
+// suffixed with a hash of the full name, so distinct names stay distinct.
+func LabelValue(name string) string {
+	if len(name) <= validation.LabelValueMaxLength {
+		return name
 	}
+	hash := sha256.Sum256([]byte(name))
+	return fmt.Sprintf("%s-%x", name[:validation.LabelValueMaxLength-9], hash[:4])
+}
+
+// addMissingLabels sets each wanted label that obj does not already have.
+func addMissingLabels(obj client.Object, want map[string]string) client.Object {
+	labels := obj.GetLabels()
 	if labels == nil {
-		obj.SetLabels(want)
-		return obj
+		labels = map[string]string{}
 	}
 	for name, val := range want {
 		if _, ok := labels[name]; !ok {
 			labels[name] = val
 		}
 	}
+	obj.SetLabels(labels)
 	return obj
 }
