@@ -4592,7 +4592,7 @@ ObjectStorageSpec defines the object storage configuration for tracing.
         <td><b><a href="#observabilityinstallerspeccapabilitiestracingstorageobjectstorages3cco">s3CCO</a></b></td>
         <td>object</td>
         <td>
-          S3CCO defines the S3 object storage configuration using CCO.<br/>
+          S3CCO defines the S3 object storage configuration using the Cloud Credential Operator.<br/>
         </td>
         <td>false</td>
       </tr><tr>
@@ -4980,7 +4980,7 @@ AccessKeySecret is a reference to a secret containing the access key secret for 
 
 
 
-S3CCO defines the S3 object storage configuration using CCO.
+S3CCO defines the S3 object storage configuration using the Cloud Credential Operator.
 
 <table>
     <thead>

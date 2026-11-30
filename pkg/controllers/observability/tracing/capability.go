@@ -6,13 +6,13 @@ import (
 
 	tempov1alpha1 "github.com/grafana/tempo-operator/api/tempo/v1alpha1"
 	otelv1beta1 "github.com/open-telemetry/opentelemetry-operator/apis/v1beta1"
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	obsv1alpha1 "github.com/rhobs/observability-operator/pkg/apis/observability/v1alpha1"
 	"github.com/rhobs/observability-operator/pkg/controllers/observability/capability"
+	"github.com/rhobs/observability-operator/pkg/controllers/observability/storage"
 )
 
 // Options contains only the operators used by this capability.
@@ -72,21 +72,15 @@ func (tracingCapability) Inventory(instance *obsv1alpha1.ObservabilityInstaller)
 	objectMeta := func(name string) metav1.ObjectMeta {
 		return metav1.ObjectMeta{Name: name, Namespace: instance.Namespace}
 	}
-	secretType := metav1.TypeMeta{Kind: "Secret", APIVersion: corev1.SchemeGroupVersion.String()}
-	return []client.Object{
+	objects := []client.Object{
 		&otelv1beta1.OpenTelemetryCollector{
 			TypeMeta:   metav1.TypeMeta{Kind: "OpenTelemetryCollector", APIVersion: otelv1beta1.GroupVersion.String()},
 			ObjectMeta: objectMeta(otelCollectorName(instance.Name)),
 		},
 		otelcolRBAC, otelcolRBACBinding, tempoStack(instance),
-		&corev1.Secret{TypeMeta: secretType, ObjectMeta: objectMeta(tempoSecretName(instance.Name))},
-		&corev1.Secret{TypeMeta: secretType, ObjectMeta: objectMeta(tempoStorageSecretName(instance.Name))},
-		&corev1.ConfigMap{
-			TypeMeta:   metav1.TypeMeta{Kind: "ConfigMap", APIVersion: corev1.SchemeGroupVersion.String()},
-			ObjectMeta: objectMeta(tempoStorageCAConfigMapName(instance.Name)),
-		},
 		otelcolTempoRBAC, otelcolTempoRBACBinding,
 	}
+	return append(objects, storage.Inventory(instance.Namespace, tempoStorageNames(instance.Name))...)
 }
 
 func (tracingCapability) Desired(ctx context.Context, instance *obsv1alpha1.ObservabilityInstaller, reader client.Reader) ([]client.Object, error) {
@@ -101,19 +95,13 @@ func (tracingCapability) Desired(ctx context.Context, instance *obsv1alpha1.Obse
 	otelcolRBAC, otelcolRBACBinding := otelCollectorComponentsRBAC(instance)
 	objects = append(objects, otelcolRBAC, otelcolRBACBinding, tempoStack(instance))
 
-	secrets, err := tempoStackSecrets(ctx, reader, *instance)
+	storageObjects, err := storage.Materialize(ctx, reader, instance.Namespace,
+		instance.Spec.GetCapabilities().GetTracing().GetStorage().GetObjectStorageSpec(),
+		tempoStorageNames(instance.Name))
 	if err != nil {
-		return nil, fmt.Errorf("failed to create TempoStack secret: %w", err)
+		return nil, fmt.Errorf("failed to create TempoStack storage resources: %w", err)
 	}
-	if secrets.objectStorage != nil {
-		objects = append(objects, secrets.objectStorage)
-	}
-	if secrets.objectStorageTLSSecret != nil {
-		objects = append(objects, secrets.objectStorageTLSSecret)
-	}
-	if secrets.objectStorageCAConfigMap != nil {
-		objects = append(objects, secrets.objectStorageCAConfigMap)
-	}
+	objects = append(objects, storageObjects...)
 
 	otelcolTempoRBAC, otelcolTempoRBACBinding := otelCollectorTempoRBAC(instance)
 	return append(objects, otelcolTempoRBAC, otelcolTempoRBACBinding), nil

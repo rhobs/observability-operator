@@ -254,7 +254,7 @@ spec:
                                 type: object
                               s3CCO:
                                 description: S3CCO defines the S3 object storage configuration
-                                  using CCO.
+                                  using the Cloud Credential Operator.
                                 properties:
                                   bucket:
                                     description: Bucket is the name of the S3 bucket.

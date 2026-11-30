@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -115,7 +116,7 @@ func TestTracingInventoryCoversOptionalStorage(t *testing.T) {
 	instance := newInstance(&obsv1alpha1.TracingSpec{
 		CommonCapabilitiesSpec: obsv1alpha1.CommonCapabilitiesSpec{Enabled: true},
 		Storage: &obsv1alpha1.TracingStorageSpec{
-			ObjectStorageSpec: &obsv1alpha1.TracingObjectStorageSpec{S3: s3},
+			ObjectStorageSpec: &obsv1alpha1.ObjectStorageSpec{S3: s3},
 		},
 	})
 	c := New(Options{})
@@ -129,4 +130,43 @@ func TestTracingInventoryCoversOptionalStorage(t *testing.T) {
 	// them, so they are deleted when TLS is removed.
 	require.True(t, inventory["Secret/observability/"+tempoStorageSecretName("test")])
 	require.True(t, inventory["ConfigMap/observability/"+tempoStorageCAConfigMapName("test")])
+}
+
+func TestTracingDesiredStorageResources(t *testing.T) {
+	ns := "observability"
+	reader := fake.NewClientBuilder().WithObjects(
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "creds", Namespace: ns}, Data: map[string][]byte{"key": []byte("secret")}},
+		&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "tls", Namespace: ns}, Data: map[string][]byte{"crt": []byte("cert"), "key": []byte("private")}},
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "ca", Namespace: ns}, Data: map[string]string{"ca.crt": "ca"}},
+	).Build()
+	instance := newInstance(&obsv1alpha1.TracingSpec{
+		CommonCapabilitiesSpec: obsv1alpha1.CommonCapabilitiesSpec{Enabled: true},
+		Storage: &obsv1alpha1.TracingStorageSpec{ObjectStorageSpec: &obsv1alpha1.ObjectStorageSpec{
+			S3: &obsv1alpha1.S3Spec{
+				Bucket: "tempo", Endpoint: "https://s3.example.com", AccessKeyID: "id",
+				AccessKeySecret: obsv1alpha1.SecretKeySelector{Name: "creds", Key: "key"},
+			},
+			TLS: &obsv1alpha1.TLSSpec{
+				CAConfigMap: &obsv1alpha1.ConfigMapKeySelector{Name: "ca", Key: "ca.crt"},
+				CertSecret:  &obsv1alpha1.SecretKeySelector{Name: "tls", Key: "crt"},
+				KeySecret:   &obsv1alpha1.SecretKeySelector{Name: "tls", Key: "key"},
+			},
+		}},
+	})
+	c := New(Options{})
+	desired, err := c.Desired(context.Background(), instance, reader)
+	require.NoError(t, err)
+	requireSubset(t, desired, c.Inventory(instance))
+
+	byName := map[string]client.Object{}
+	for _, object := range desired {
+		byName[object.GetName()] = object
+	}
+	credentials := byName[tempoSecretName("test")].(*corev1.Secret)
+	require.Equal(t, []byte("tempo"), credentials.Data["bucket"])
+	require.Equal(t, []byte("secret"), credentials.Data["access_key_secret"])
+	tls := byName[tempoStorageSecretName("test")].(*corev1.Secret)
+	require.Equal(t, map[string][]byte{"tls.crt": []byte("cert"), "tls.key": []byte("private")}, tls.Data)
+	ca := byName[tempoStorageCAConfigMapName("test")].(*corev1.ConfigMap)
+	require.Equal(t, map[string]string{"service-ca.crt": "ca"}, ca.Data)
 }
