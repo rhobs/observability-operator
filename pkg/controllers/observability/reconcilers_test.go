@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -59,6 +60,74 @@ func TestGetReconcilersPreservesSharedInventoryOnPlanningError(t *testing.T) {
 		require.NoError(t, rec.Reconcile(ctx, c, getScheme()))
 	}
 	require.NoError(t, c.Get(ctx, client.ObjectKeyFromObject(shared), &corev1.ConfigMap{}))
+}
+
+// legacyCapability returns legacy resources and optionally fails to plan.
+type legacyCapability struct {
+	fakeCapability
+	legacy []client.Object
+	err    error
+}
+
+func (l legacyCapability) Desired(context.Context, *obsv1alpha1.ObservabilityInstaller, client.Reader) ([]client.Object, error) {
+	return nil, l.err
+}
+
+func (l legacyCapability) LegacyInventory(*obsv1alpha1.ObservabilityInstaller) []client.Object {
+	return l.legacy
+}
+
+// Legacy names may not be unique, so only legacy resources labelled as
+// managed by COO are deleted. As for Inventory, deletion is skipped while the
+// capability fails to plan, and done while the installer is deleted.
+func TestGetReconcilersDeletesOnlyLabelledLegacyResources(t *testing.T) {
+	legacyRole := func(name string, labels map[string]string) *rbacv1.ClusterRole {
+		return &rbacv1.ClusterRole{
+			TypeMeta:   metav1.TypeMeta{Kind: "ClusterRole", APIVersion: rbacv1.SchemeGroupVersion.String()},
+			ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels},
+		}
+	}
+	managed := map[string]string{util.ResourceLabel: util.OpName}
+	now := metav1.Now()
+	for _, tt := range []struct {
+		name        string
+		deleting    bool
+		planErr     error
+		wantDeleted bool
+	}{
+		{name: "reconciling", wantDeleted: true},
+		{name: "deleting", deleting: true, wantDeleted: true},
+		{name: "plan error", planErr: errors.New("missing credential")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := context.Background()
+			instance := &obsv1alpha1.ObservabilityInstaller{ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "test"}}
+			if tt.deleting {
+				instance.DeletionTimestamp = &now
+			}
+			existing := []client.Object{legacyRole("coo-managed", managed), legacyRole("user", nil), legacyRole("helm", map[string]string{util.ResourceLabel: "Helm"})}
+			c := fake.NewClientBuilder().WithScheme(getScheme()).WithObjects(existing...).Build()
+			legacy := []client.Object{legacyRole("coo-managed", nil), legacyRole("user", nil), legacyRole("helm", nil), legacyRole("missing", nil)}
+
+			reconcilers, err := getReconcilers(ctx, c, instance, []capability.Capability{
+				legacyCapability{fakeCapability: fakeCapability{name: "renamed"}, legacy: legacy, err: tt.planErr},
+			}, operatorsStatus{}, []obsv1alpha1.ObservabilityInstaller{*instance})
+			require.ErrorIs(t, err, tt.planErr)
+			for _, rec := range reconcilers {
+				require.NoError(t, rec.Reconcile(ctx, c, getScheme()))
+			}
+
+			err = c.Get(ctx, client.ObjectKey{Name: "coo-managed"}, &rbacv1.ClusterRole{})
+			if tt.wantDeleted {
+				require.True(t, apierrors.IsNotFound(err), "expected deletion, got %v", err)
+			} else {
+				require.NoError(t, err)
+			}
+			for _, name := range []string{"user", "helm"} {
+				require.NoError(t, c.Get(ctx, client.ObjectKey{Name: name}, &rbacv1.ClusterRole{}), "%s must not be deleted", name)
+			}
+		})
+	}
 }
 
 func TestGetReconcilers(t *testing.T) {
@@ -282,6 +351,10 @@ func TestGetReconcilers(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			mockClient := test.mockClient()
+			// Legacy tracing RBAC is read before deletion; the mock returns it
+			// unlabelled, so it is not deleted.
+			mockClient.On("Get", context.Background(), mock.Anything, mock.IsType(&rbacv1.ClusterRole{}), mock.Anything).Return(nil).Maybe()
+			mockClient.On("Get", context.Background(), mock.Anything, mock.IsType(&rbacv1.ClusterRoleBinding{}), mock.Anything).Return(nil).Maybe()
 			// Shared UIPlugin cleanup is label-guarded: the plugin is read, and
 			// deleted only because it carries COO's managed-by label.
 			mockClient.On("Get", context.Background(), mock.Anything, mock.IsType(&uiv1alpha1.UIPlugin{}), mock.Anything).

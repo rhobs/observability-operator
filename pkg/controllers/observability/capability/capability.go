@@ -132,6 +132,21 @@ type Capability interface {
 	WatchTypes() []client.Object
 }
 
+// LegacyInventory is an optional interface for capabilities that have renamed
+// resources. Its method lists resources that earlier COO versions created
+// under old names for the given installer, so they are deleted after upgrade. They are
+// never desired and must not be in Inventory.
+//
+// Old names may not be unique, for example cluster-scoped names without the
+// installer namespace, so a legacy resource is deleted only if it is labelled
+// app.kubernetes.io/managed-by=observability-operator; a resource COO did not
+// create is never touched. Deletion follows the same rules as Inventory: it
+// is skipped while Desired fails, and done while the installer is deleted.
+// Only identity is used.
+type LegacyInventory interface {
+	LegacyInventory(*obsv1alpha1.ObservabilityInstaller) []client.Object
+}
+
 // OperatorRequirement describes an OLM operator used by a capability.
 type OperatorRequirement struct {
 	// Name identifies the requirement in diagnostics, e.g. "loki" or "cluster-logging"

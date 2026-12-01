@@ -89,6 +89,12 @@ func (tracingCapability) Inventory(instance *obsv1alpha1.ObservabilityInstaller)
 	}
 }
 
+var _ capability.LegacyInventory = tracingCapability{}
+
+func (tracingCapability) LegacyInventory(instance *obsv1alpha1.ObservabilityInstaller) []client.Object {
+	return legacyOtelCollectorRBAC(instance)
+}
+
 func (tracingCapability) Desired(ctx context.Context, instance *obsv1alpha1.ObservabilityInstaller, reader client.Reader) ([]client.Object, error) {
 	if !tracingEnabled(instance) {
 		return nil, nil
