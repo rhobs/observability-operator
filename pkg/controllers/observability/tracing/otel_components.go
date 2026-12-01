@@ -68,6 +68,8 @@ func otelCollector(instance *obsv1alpha1.ObservabilityInstaller) (*otelv1beta1.O
 	}, nil
 }
 
+// otelCollectorName returns the OpenTelemetryCollector name. It predates
+// capability.OperandName and is kept because renaming the collector replaces it.
 func otelCollectorName(instance string) string {
 	return instance
 }

@@ -71,3 +71,29 @@ func TestCommonLabelsKeepExistingValues(t *testing.T) {
 	require.Equal(t, "custom", labels[NameLabel])
 	require.Equal(t, "owner", labels[PartOfLabel])
 }
+
+func TestResourceName(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		value string
+	}{
+		{name: "short", value: "test"},
+		{name: "at limit", value: strings.Repeat("a", 253)},
+		{name: "over limit", value: strings.Repeat("a", 254)},
+		{name: "separator at truncation point", value: strings.Repeat("a", 242) + ".-" + strings.Repeat("b", 20)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ResourceName(tt.value)
+			require.Empty(t, validation.IsDNS1123Subdomain(got))
+			if len(tt.value) <= 253 {
+				require.Equal(t, tt.value, got)
+			} else {
+				require.LessOrEqual(t, len(got), 253)
+			}
+		})
+	}
+
+	// Long names that share a truncated prefix still get distinct values.
+	prefix := strings.Repeat("a", 250)
+	require.NotEqual(t, ResourceName(prefix+"-first"), ResourceName(prefix+"-second"))
+}

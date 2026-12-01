@@ -127,6 +127,6 @@ func TestTracingInventoryCoversOptionalStorage(t *testing.T) {
 
 	// Optional TLS resources are inventoried even when the spec does not use
 	// them, so they are deleted when TLS is removed.
-	require.True(t, inventory["Secret/observability/"+tempoStorageSecretName("test")])
-	require.True(t, inventory["ConfigMap/observability/"+tempoStorageCAConfigMapName("test")])
+	require.True(t, inventory["Secret/observability/"+tempoStorageSecretName(instance)])
+	require.True(t, inventory["ConfigMap/observability/"+tempoStorageCAConfigMapName(instance)])
 }

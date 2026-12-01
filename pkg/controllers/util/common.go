@@ -3,6 +3,7 @@ package util
 import (
 	"crypto/sha256"
 	"fmt"
+	"strings"
 
 	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -43,6 +44,20 @@ func LabelValue(name string) string {
 	}
 	hash := sha256.Sum256([]byte(name))
 	return fmt.Sprintf("%s-%x", name[:validation.LabelValueMaxLength-9], hash[:4])
+}
+
+// ResourceName returns a valid DNS subdomain object name for name. Generated
+// names, such as cluster-scoped names combining a namespace and a name, can be
+// longer than the 253-character limit. Longer names are truncated and suffixed
+// with a hash of the full name, so distinct names stay distinct.
+func ResourceName(name string) string {
+	if len(name) <= validation.DNS1123SubdomainMaxLength {
+		return name
+	}
+	hash := sha256.Sum256([]byte(name))
+	// A subdomain label must end with an alphanumeric character.
+	prefix := strings.TrimRight(name[:validation.DNS1123SubdomainMaxLength-9], "-.")
+	return fmt.Sprintf("%s-%x", prefix, hash[:4])
 }
 
 // addMissingLabels sets each wanted label that obj does not already have.
