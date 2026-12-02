@@ -12,8 +12,10 @@ import (
 	otelv1beta1 "github.com/open-telemetry/opentelemetry-operator/apis/v1beta1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	obsv1alpha1 "github.com/rhobs/observability-operator/pkg/apis/observability/v1alpha1"
+	"github.com/rhobs/observability-operator/pkg/controllers/observability/capability"
 )
 
 var (
@@ -68,12 +70,14 @@ func otelCollector(instance *obsv1alpha1.ObservabilityInstaller) (*otelv1beta1.O
 	}, nil
 }
 
+// otelCollectorName returns the OpenTelemetryCollector name. It predates
+// capability.OperandName and is kept because renaming the collector replaces it.
 func otelCollectorName(instance string) string {
 	return instance
 }
 
 func otelCollectorComponentsRBAC(instance *obsv1alpha1.ObservabilityInstaller) (*rbacv1.ClusterRole, *rbacv1.ClusterRoleBinding) {
-	name := fmt.Sprintf("coo-otelcol-%s-components", instance.Name)
+	name := capability.ClusterName(instance, "otelcol", "components")
 	role := &rbacv1.ClusterRole{
 		TypeMeta: metav1.TypeMeta{
 			Kind:       "ClusterRole",
@@ -120,8 +124,30 @@ func otelCollectorComponentsRBAC(instance *obsv1alpha1.ObservabilityInstaller) (
 	return role, binding
 }
 
+// legacyOtelCollectorRBAC returns the cluster-scoped RBAC objects that older
+// COO versions created. Their names did not include the installer namespace,
+// so installers with the same name in different namespaces overwrote each
+// other's RBAC. They are returned by LegacyInventory so they are deleted after
+// upgrade, if COO labelled them.
+func legacyOtelCollectorRBAC(instance *obsv1alpha1.ObservabilityInstaller) []client.Object {
+	var objects []client.Object
+	for _, component := range []string{"components", "tempo"} {
+		name := fmt.Sprintf("coo-otelcol-%s-%s", instance.Name, component)
+		objects = append(objects,
+			&rbacv1.ClusterRole{
+				TypeMeta:   metav1.TypeMeta{Kind: "ClusterRole", APIVersion: rbacv1.SchemeGroupVersion.String()},
+				ObjectMeta: metav1.ObjectMeta{Name: name},
+			},
+			&rbacv1.ClusterRoleBinding{
+				TypeMeta:   metav1.TypeMeta{Kind: "ClusterRoleBinding", APIVersion: rbacv1.SchemeGroupVersion.String()},
+				ObjectMeta: metav1.ObjectMeta{Name: name},
+			})
+	}
+	return objects
+}
+
 func otelCollectorTempoRBAC(instance *obsv1alpha1.ObservabilityInstaller) (*rbacv1.ClusterRole, *rbacv1.ClusterRoleBinding) {
-	name := fmt.Sprintf("coo-otelcol-%s-tempo", instance.Name)
+	name := capability.ClusterName(instance, "otelcol", "tempo")
 	role := &rbacv1.ClusterRole{
 		TypeMeta: metav1.TypeMeta{
 			Kind:       "ClusterRole",

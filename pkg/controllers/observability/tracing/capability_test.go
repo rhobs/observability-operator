@@ -10,6 +10,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	obsv1alpha1 "github.com/rhobs/observability-operator/pkg/apis/observability/v1alpha1"
+	"github.com/rhobs/observability-operator/pkg/controllers/observability/capability"
 )
 
 func newInstance(tracing *obsv1alpha1.TracingSpec) *obsv1alpha1.ObservabilityInstaller {
@@ -127,6 +128,48 @@ func TestTracingInventoryCoversOptionalStorage(t *testing.T) {
 
 	// Optional TLS resources are inventoried even when the spec does not use
 	// them, so they are deleted when TLS is removed.
-	require.True(t, inventory["Secret/observability/"+tempoStorageSecretName("test")])
-	require.True(t, inventory["ConfigMap/observability/"+tempoStorageCAConfigMapName("test")])
+	require.True(t, inventory["Secret/observability/"+tempoStorageSecretName(instance)])
+	require.True(t, inventory["ConfigMap/observability/"+tempoStorageCAConfigMapName(instance)])
+}
+
+// Cluster-scoped RBAC names include the installer namespace, so installers
+// with the same name in different namespaces do not share RBAC.
+func TestTracingClusterRBACIsPerInstaller(t *testing.T) {
+	spec := &obsv1alpha1.TracingSpec{CommonCapabilitiesSpec: obsv1alpha1.CommonCapabilitiesSpec{Enabled: true}}
+	first, second := newInstance(spec), newInstance(spec)
+	second.Namespace = "other"
+
+	clusterNames := func(instance *obsv1alpha1.ObservabilityInstaller) map[string]bool {
+		desired, err := New(Options{}).Desired(context.Background(), instance, fake.NewClientBuilder().Build())
+		require.NoError(t, err)
+		names := map[string]bool{}
+		for _, object := range desired {
+			if object.GetNamespace() == "" {
+				names[object.GetObjectKind().GroupVersionKind().Kind+"/"+object.GetName()] = true
+			}
+		}
+		return names
+	}
+	firstNames, secondNames := clusterNames(first), clusterNames(second)
+	require.Len(t, firstNames, 4)
+	for name := range firstNames {
+		require.False(t, secondNames[name], "%s is shared by installers in different namespaces", name)
+	}
+}
+
+// RBAC created under the old names, which did not include the namespace, is
+// returned by LegacyInventory so it is deleted after upgrade. It is not in
+// Inventory, whose entries are deleted without a label check.
+func TestTracingLegacyInventoryCoversOldClusterRBAC(t *testing.T) {
+	instance := newInstance(&obsv1alpha1.TracingSpec{CommonCapabilitiesSpec: obsv1alpha1.CommonCapabilitiesSpec{Enabled: true}})
+	c := New(Options{})
+	legacy := keys(c.(capability.LegacyInventory).LegacyInventory(instance))
+	require.Len(t, legacy, 4)
+	for _, name := range []string{"coo-otelcol-test-components", "coo-otelcol-test-tempo"} {
+		require.True(t, legacy["ClusterRole//"+name], name)
+		require.True(t, legacy["ClusterRoleBinding//"+name], name)
+	}
+	for key := range keys(c.Inventory(instance)) {
+		require.NotContains(t, key, "coo-otelcol-test-", "legacy names must not be in Inventory")
+	}
 }

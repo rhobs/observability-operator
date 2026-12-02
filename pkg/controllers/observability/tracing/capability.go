@@ -79,14 +79,20 @@ func (tracingCapability) Inventory(instance *obsv1alpha1.ObservabilityInstaller)
 			ObjectMeta: objectMeta(otelCollectorName(instance.Name)),
 		},
 		otelcolRBAC, otelcolRBACBinding, tempoStack(instance),
-		&corev1.Secret{TypeMeta: secretType, ObjectMeta: objectMeta(tempoSecretName(instance.Name))},
-		&corev1.Secret{TypeMeta: secretType, ObjectMeta: objectMeta(tempoStorageSecretName(instance.Name))},
+		&corev1.Secret{TypeMeta: secretType, ObjectMeta: objectMeta(tempoSecretName(instance))},
+		&corev1.Secret{TypeMeta: secretType, ObjectMeta: objectMeta(tempoStorageSecretName(instance))},
 		&corev1.ConfigMap{
 			TypeMeta:   metav1.TypeMeta{Kind: "ConfigMap", APIVersion: corev1.SchemeGroupVersion.String()},
-			ObjectMeta: objectMeta(tempoStorageCAConfigMapName(instance.Name)),
+			ObjectMeta: objectMeta(tempoStorageCAConfigMapName(instance)),
 		},
 		otelcolTempoRBAC, otelcolTempoRBACBinding,
 	}
+}
+
+var _ capability.LegacyInventory = tracingCapability{}
+
+func (tracingCapability) LegacyInventory(instance *obsv1alpha1.ObservabilityInstaller) []client.Object {
+	return legacyOtelCollectorRBAC(instance)
 }
 
 func (tracingCapability) Desired(ctx context.Context, instance *obsv1alpha1.ObservabilityInstaller, reader client.Reader) ([]client.Object, error) {

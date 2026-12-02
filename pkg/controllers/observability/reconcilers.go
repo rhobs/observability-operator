@@ -53,12 +53,17 @@ func getReconcilers(ctx context.Context, k8sReader client.Reader, instance *obsv
 	if err != nil {
 		return nil, err
 	}
-	var desiredObjects, ownedObjects []client.Object
+	var desiredObjects, ownedObjects, legacyObjects []client.Object
 	var planErrors []error
 	for _, c := range capabilities {
 		inventory := c.Inventory(instance)
+		var legacy []client.Object
+		if l, ok := c.(capability.LegacyInventory); ok {
+			legacy = l.LegacyInventory(instance)
+		}
 		if instance.DeletionTimestamp != nil {
 			ownedObjects = append(ownedObjects, inventory...)
+			legacyObjects = append(legacyObjects, legacy...)
 			continue
 		}
 		desired, err := c.Desired(ctx, instance, k8sReader)
@@ -70,13 +75,8 @@ func getReconcilers(ctx context.Context, k8sReader client.Reader, instance *obsv
 			continue
 		}
 		ownedObjects = append(ownedObjects, inventory...)
+		legacyObjects = append(legacyObjects, legacy...)
 		desiredObjects = append(desiredObjects, desired...)
-	}
-	desiredObjects = append(desiredObjects, shared.desired...)
-	// Shared cleanup can affect multiple capabilities; defer it until every
-	// per-installer plan succeeds. Healthy capabilities still clean up their own inventory.
-	if len(planErrors) == 0 {
-		ownedObjects = append(ownedObjects, shared.owned...)
 	}
 
 	// Install operators and instances
@@ -88,10 +88,15 @@ func getReconcilers(ctx context.Context, k8sReader client.Reader, instance *obsv
 	}
 	installedObjects := map[string]client.Object{}
 	for _, obj := range desiredObjects {
-		// A deleting installer must not hold its finalizer while applying
-		// resources requested by other installers. Their reconciles apply them.
+		reconcilers = append(reconcilers, reconciler.NewUpdater(obj, instance))
+		installedObjects[gvkNameIdentifier(obj)] = obj
+	}
+	// Shared resources are not owned by this installer; see SharedUpdater. A
+	// deleting installer must not hold its finalizer while applying resources
+	// requested by other installers; their reconciles apply them.
+	for _, obj := range shared.desired {
 		if instance.DeletionTimestamp == nil {
-			reconcilers = append(reconcilers, reconciler.NewUpdater(obj, instance))
+			reconcilers = append(reconcilers, reconciler.NewSharedUpdater(obj, k8sReader))
 		}
 		installedObjects[gvkNameIdentifier(obj)] = obj
 	}
@@ -100,6 +105,20 @@ func getReconcilers(ctx context.Context, k8sReader client.Reader, instance *obsv
 	for _, obj := range ownedObjects {
 		if installedObjects[gvkNameIdentifier(obj)] == nil {
 			reconcilers = append(reconcilers, missingCRDDeleter{reconciler.NewDeleter(obj)})
+		}
+	}
+	// Legacy names may not be unique: delete only resources COO labelled.
+	for _, obj := range legacyObjects {
+		reconcilers = append(reconcilers, reconciler.NewGuardedDeleter(obj, util.ResourceLabel, util.OpName))
+	}
+	// Shared cleanup can affect multiple capabilities; defer it until every
+	// per-installer plan succeeds. Healthy capabilities still clean up their own
+	// inventory. Only resources managed by COO are deleted.
+	if len(planErrors) == 0 {
+		for _, obj := range shared.owned {
+			if installedObjects[gvkNameIdentifier(obj)] == nil {
+				reconcilers = append(reconcilers, reconciler.NewGuardedDeleter(obj, util.ResourceLabel, util.OpName))
+			}
 		}
 	}
 	// Delete CSV explicitly because it is not deleted when the subscription is deleted.
