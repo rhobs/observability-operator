@@ -15,19 +15,26 @@ spec:
             - -c
           args:
             - |
-              token=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)
-              curl \
-                -v -G \
-                --header "Authorization: Bearer $token" \
-                --cacert /var/run/secrets/kubernetes.io/serviceaccount/service-ca.crt \
-                https://tempo-coo-gateway.tracing-observability.svc:8080/api/traces/v1/application/tempo/api/search \
-                --data-urlencode 'q={ resource.service.name="grpc" }' \
-                | tee /tmp/jaeger.out
-              num_traces=$(jq ".traces | length" /tmp/jaeger.out)
-              if [[ "$num_traces" != "10" ]]; then
-                echo && echo "The API returned $num_traces instead of 10 traces."
-                exit 1
-              fi
+              for attempt in $(seq 1 30); do
+                token=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)
+                curl \
+                  -sS -G \
+                  --header "Authorization: Bearer $token" \
+                  --cacert /var/run/secrets/kubernetes.io/serviceaccount/service-ca.crt \
+                  https://tempo-coo-gateway.tracing-observability.svc:8080/api/traces/v1/application/tempo/api/search \
+                  --data-urlencode 'q={ resource.service.name="grpc" }' \
+                  > /tmp/jaeger.out || echo "curl failed (attempt $attempt)" >&2
+                num_traces=$(jq -r ".traces | length" /tmp/jaeger.out 2>/dev/null || echo 0)
+                if [[ "$num_traces" == "10" ]]; then
+                  cat /tmp/jaeger.out
+                  exit 0
+                fi
+                echo "attempt $attempt: found $num_traces/10 traces, retrying..."
+                sleep 10
+              done
+              echo "The API returned $num_traces instead of 10 traces."
+              cat /tmp/jaeger.out
+              exit 1
       restartPolicy: Never
 ---
 apiVersion: rbac.authorization.k8s.io/v1
