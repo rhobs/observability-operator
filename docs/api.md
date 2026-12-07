@@ -5592,6 +5592,16 @@ It only applies to UIPlugin Type: Logging.
         </tr>
     </thead>
     <tbody><tr>
+        <td><b>defaultTimeRange</b></td>
+        <td>enum</td>
+        <td>
+          DefaultTimeRange is the initial time range shown by the logging console plugin.
+If not specified, the plugin's default time range is used.<br/>
+          <br/>
+            <i>Enum</i>: 5m, 15m, 30m, 1h, 2h, 6h, 12h, 1d, 2d, 1w, 2w<br/>
+        </td>
+        <td>false</td>
+      </tr><tr>
         <td><b>logsLimit</b></td>
         <td>integer</td>
         <td>
