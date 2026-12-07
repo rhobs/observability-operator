@@ -81,6 +81,22 @@ jobs:
           quay_login: ${{ secrets.QUAY_LOGIN }}
           quay_token: ${{ secrets.QUAY_TOKEN }}
 
+      - name: Check Go toolset Dockerfile changes
+        id: go-toolset-check
+        run: |
+          if git diff --name-only ${{ github.event.before }} ${{ github.sha }} -- 'konflux/integration-tests/Dockerfile.go-toolset' | grep -q .; then
+            echo "changed=true" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Publish Konflux Go toolset
+        if: steps.go-toolset-check.outputs.changed == 'true'
+        uses: ./.github/konflux-go-toolset-publish
+        env:
+          IMG_BASE: ${{ vars.IMG_BASE }}
+        with:
+          quay_login: ${{ secrets.QUAY_LOGIN }}
+          quay_token: ${{ secrets.QUAY_TOKEN }}
+
   create-github-prerelease:
     needs:
       - e2e-tests-olm

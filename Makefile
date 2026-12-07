@@ -17,6 +17,8 @@ OPERATOR_BUNDLE=observability-operator.v$(VERSION)
 CONTAINER_RUNTIME := $(shell command -v podman 2> /dev/null || echo docker)
 OSD_E2E_TEST_HARNESS_IMG=$(IMG_BASE)-test-harness:$(VERSION)
 OSD_E2E_TEST_HARNESS_IMG_LATEST=$(IMG_BASE)-test-harness:latest
+KONFLUX_GO_TOOLSET_IMG=$(IMG_BASE)-go-toolset:$(VERSION)
+KONFLUX_GO_TOOLSET_IMG_LATEST=$(IMG_BASE)-go-toolset:latest
 CATALOG_TEMP := $(shell mktemp -d)
 
 # running `make` builds the operator (default target)
@@ -25,7 +27,8 @@ CATALOG_TEMP := $(shell mktemp -d)
 ## Development
 
 .PHONY: all
-all: lint test-unit operator-image bundle-image bundle-art-image
+all: lint bundle
+	$(MAKE) test-unit operator-image bundle-image bundle-art-image
 
 .PHONY: test-unit
 test-unit:
@@ -148,6 +151,16 @@ osd-e2e-test-image: tools
 osd-e2e-test-push: osd-e2e-test-image
 	$(CONTAINER_RUNTIME) push $(PUSH_OPTIONS) $(OSD_E2E_TEST_HARNESS_IMG)
 	$(CONTAINER_RUNTIME) push $(PUSH_OPTIONS) $(OSD_E2E_TEST_HARNESS_IMG_LATEST)
+
+.PHONY: konflux-go-toolset-image
+konflux-go-toolset-image:
+	$(CONTAINER_RUNTIME) build -f konflux/integration-tests/Dockerfile.go-toolset . -t $(KONFLUX_GO_TOOLSET_IMG)
+	$(CONTAINER_RUNTIME) tag $(KONFLUX_GO_TOOLSET_IMG) $(KONFLUX_GO_TOOLSET_IMG_LATEST)
+
+.PHONY: konflux-go-toolset-push
+konflux-go-toolset-push: konflux-go-toolset-image
+	$(CONTAINER_RUNTIME) push $(PUSH_OPTIONS) $(KONFLUX_GO_TOOLSET_IMG)
+	$(CONTAINER_RUNTIME) push $(PUSH_OPTIONS) $(KONFLUX_GO_TOOLSET_IMG_LATEST)
 
 .PHONY: test-e2e
 test-e2e:
