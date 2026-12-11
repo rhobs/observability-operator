@@ -260,6 +260,13 @@ rules:
 - apiGroups:
   - observability.openshift.io
   resources:
+  - clusterlogforwarders
+  verbs:
+  - list
+  - watch
+- apiGroups:
+  - observability.openshift.io
+  resources:
   - observabilityinstallers
   - uiplugins
   verbs:

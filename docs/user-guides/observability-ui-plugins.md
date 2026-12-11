@@ -97,9 +97,12 @@ The `spec.logging.lokiStack` required parameter locates the LokiStack instance i
 The `spec.logging.logsLimit` and the `spec.logging.timeout` determine the number of logs returned from a query and the time before the query timeouts respectively.
 The `spec.logging.schema` accepts 3 options:
 
-- Defaults to `viaq` if not specified.
-- Use `otel` for OpenTelemetry schema
-- or `select` to allow users to choose the schema from the UI.
+- When omitted, COO derives the schema from `spec.outputs[].lokiStack.dataModel` on `ClusterLogForwarder` resources that target the referenced LokiStack. `Viaq` maps to `viaq`; `Otel` maps to `otel`.
+- Set `viaq` to explicitly use the ViaQ schema.
+- Set `otel` to explicitly use the OpenTelemetry schema.
+- Set `select` to allow users to choose the schema from the UI.
+
+An explicit `spec.logging.schema` always takes precedence over automatic detection. If no matching output is found, the data model is absent or unsupported, or matching outputs conflict, COO falls back to `viaq`. Matching multiple outputs with the same data model resolves consistently. Multiple outputs targeting the same LokiStack with conflicting models do not select an arbitrary value.
 
 The `spec.logging.showTimezoneSelector`:
 

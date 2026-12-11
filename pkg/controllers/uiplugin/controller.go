@@ -18,14 +18,18 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metaerrors "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	"sigs.k8s.io/controller-runtime/pkg/handler"
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	uiv1alpha1 "github.com/rhobs/observability-operator/pkg/apis/uiplugin/v1alpha1"
 )
@@ -84,6 +88,7 @@ const (
 // RBAC for logging view plugin
 // +kubebuilder:rbac:groups=loki.grafana.com,resources=application;infrastructure;audit,verbs=get
 // +kubebuilder:rbac:groups=loki.grafana.com,resources=lokistacks,verbs=list;get
+// +kubebuilder:rbac:groups=observability.openshift.io,resources=clusterlogforwarders,verbs=list;watch
 
 // RBAC for perses
 // +kubebuilder:rbac:groups=perses.dev,resources=perses;persesdatasources;persesdashboards;persesglobaldatasources,verbs=get;list;watch;create;update;delete;patch
@@ -120,6 +125,73 @@ const (
 
 const finalizerName = "uiplugin.observability.openshift.io/finalizer"
 
+func (rm resourceManager) mapClusterLogForwarderToUIPlugins(ctx context.Context, obj client.Object) []reconcile.Request {
+	clf, ok := obj.(*unstructured.Unstructured)
+	if !ok {
+		return nil
+	}
+
+	outputTargets := map[types.NamespacedName]struct{}{}
+	outputs, found, err := unstructured.NestedSlice(clf.Object, "spec", "outputs")
+	if err != nil || !found {
+		return nil
+	}
+	for _, rawOutput := range outputs {
+		output, ok := rawOutput.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		outputType, _, _ := unstructured.NestedString(output, "type")
+		if outputType != "lokiStack" {
+			continue
+		}
+		name, _, _ := unstructured.NestedString(output, "lokiStack", "target", "name")
+		namespace, _, _ := unstructured.NestedString(output, "lokiStack", "target", "namespace")
+		if namespace == "" {
+			namespace = clf.GetNamespace()
+		}
+		if name != "" {
+			outputTargets[types.NamespacedName{Name: name, Namespace: namespace}] = struct{}{}
+		}
+	}
+	if len(outputTargets) == 0 {
+		return nil
+	}
+
+	var plugins uiv1alpha1.UIPluginList
+	if err := rm.k8sClient.List(ctx, &plugins); err != nil {
+		rm.logger.Error(err, "Failed to list UIPlugins for ClusterLogForwarder watch")
+		return nil
+	}
+
+	requests := make([]reconcile.Request, 0)
+	for i := range plugins.Items {
+		plugin := &plugins.Items[i]
+		if plugin.Spec.Type != uiv1alpha1.TypeLogging || plugin.Spec.Logging == nil || plugin.Spec.Logging.Schema != "" {
+			continue
+		}
+
+		namespace := OpenshiftLoggingNs
+		name := ""
+		if plugin.Spec.Logging.LokiStack != nil {
+			if plugin.Spec.Logging.LokiStack.Namespace != "" {
+				namespace = plugin.Spec.Logging.LokiStack.Namespace
+			}
+			name = plugin.Spec.Logging.LokiStack.Name
+		}
+		if name == "" {
+			// An omitted LokiStack reference uses the discovered/default LokiStack.
+			// Reconcile all such plugins for a relevant logging forwarder event.
+			requests = append(requests, reconcile.Request{NamespacedName: types.NamespacedName{Name: plugin.Name, Namespace: plugin.Namespace}})
+			continue
+		}
+		if _, found := outputTargets[types.NamespacedName{Name: name, Namespace: namespace}]; found {
+			requests = append(requests, reconcile.Request{NamespacedName: types.NamespacedName{Name: plugin.Name, Namespace: plugin.Namespace}})
+		}
+	}
+	return requests
+}
+
 // RegisterWithManager registers the controller with Manager
 func RegisterWithManager(mgr ctrl.Manager, opts Options) error {
 	logger := ctrl.Log.WithName("observability-ui")
@@ -155,6 +227,16 @@ func RegisterWithManager(mgr ctrl.Manager, opts Options) error {
 		Owns(&persesv1alpha2.PersesDatasource{}, generationChanged).
 		Owns(&persesv1alpha2.PersesGlobalDatasource{}, generationChanged).
 		Owns(&osv1.ConsolePlugin{}, generationChanged)
+
+	clusterLogForwarder := &unstructured.Unstructured{}
+	clusterLogForwarder.SetGroupVersionKind(schema.GroupVersionKind{
+		Group: "observability.openshift.io", Version: "v1", Kind: "ClusterLogForwarder",
+	})
+	ctrlBuilder = ctrlBuilder.Watches(
+		clusterLogForwarder,
+		handler.EnqueueRequestsFromMapFunc(rm.mapClusterLogForwarderToUIPlugins),
+		resourceVersionChanged,
+	)
 
 	return ctrlBuilder.Complete(rm)
 }
