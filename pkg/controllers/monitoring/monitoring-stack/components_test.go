@@ -1,6 +1,7 @@
 package monitoringstack
 
 import (
+	"strings"
 	"testing"
 
 	monv1 "github.com/rhobs/obo-prometheus-operator/pkg/apis/monitoring/v1"
@@ -8,6 +9,7 @@ import (
 	"gotest.tools/v3/assert"
 	"gotest.tools/v3/golden"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -114,6 +116,90 @@ func TestNewPrometheusSetsThanosSidecarResources(t *testing.T) {
 
 	assert.DeepEqual(t, thanosResources, prom.Spec.Thanos.Resources)
 	assert.DeepEqual(t, promResources, prom.Spec.Resources)
+}
+
+func TestClusterScopedRBACName(t *testing.T) {
+	tt := []struct {
+		name      string
+		namespace string
+		stackName string
+		component string
+		want      string
+	}{
+		{
+			name:      "includes namespace",
+			namespace: "monitoring-test-a",
+			stackName: "duplicate-stack",
+			component: "prometheus",
+			want:      "monitoring-test-a-duplicate-stack-prometheus",
+		},
+		{
+			name:      "different namespaces are unique",
+			namespace: "monitoring-test-b",
+			stackName: "duplicate-stack",
+			component: "alertmanager",
+			want:      "monitoring-test-b-duplicate-stack-alertmanager",
+		},
+		{
+			name:      "truncates long names",
+			namespace: strings.Repeat("n", 40),
+			stackName: strings.Repeat("s", 40),
+			component: "prometheus",
+			want:      "", // checked separately for length + stability
+		},
+	}
+
+	for _, tc := range tt {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ClusterScopedRBACName(tc.namespace, tc.stackName, tc.component)
+			assert.Assert(t, len(got) <= 63, "name %q exceeds 63 chars", got)
+			if tc.want != "" {
+				assert.Equal(t, tc.want, got)
+				return
+			}
+			// Truncated names must be stable for the same inputs.
+			assert.Equal(t, got, ClusterScopedRBACName(tc.namespace, tc.stackName, tc.component))
+			other := ClusterScopedRBACName(tc.namespace+"x", tc.stackName, tc.component)
+			assert.Assert(t, got != other, "expected distinct truncated names")
+		})
+	}
+}
+
+func TestClusterScopedRBACNamesDifferAcrossNamespaces(t *testing.T) {
+	a := &stack.MonitoringStack{
+		ObjectMeta: metav1.ObjectMeta{Name: "duplicate-stack", Namespace: "ns-a"},
+		Spec:       stack.MonitoringStackSpec{PrometheusConfig: &stack.PrometheusConfig{}},
+	}
+	b := &stack.MonitoringStack{
+		ObjectMeta: metav1.ObjectMeta{Name: "duplicate-stack", Namespace: "ns-b"},
+		Spec:       stack.MonitoringStackSpec{PrometheusConfig: &stack.PrometheusConfig{}},
+	}
+
+	namesA := []string{
+		ClusterScopedRBACName(a.Namespace, a.Name, prometheusComponent),
+		ClusterScopedRBACName(a.Namespace, a.Name, alertmanagerComponent),
+	}
+	namesB := []string{
+		ClusterScopedRBACName(b.Namespace, b.Name, prometheusComponent),
+		ClusterScopedRBACName(b.Namespace, b.Name, alertmanagerComponent),
+	}
+	for _, nameA := range namesA {
+		for _, nameB := range namesB {
+			assert.Assert(t, nameA != nameB, "ClusterRole names collide: %q", nameA)
+		}
+	}
+
+	crbA := newClusterRoleBinding(a, serviceAccountName(a.Name, prometheusComponent), namesA[0])
+	crbB := newClusterRoleBinding(b, serviceAccountName(b.Name, prometheusComponent), namesB[0])
+	assert.Assert(t, crbA.Name != crbB.Name, "ClusterRoleBindings must be unique per namespace")
+	assert.Equal(t, a.Name+"-prometheus", crbA.Subjects[0].Name)
+	assert.Equal(t, namesA[0], crbA.RoleRef.Name)
+
+	rb := newRoleBindingForClusterRole(a, serviceAccountName(a.Name, prometheusComponent), namesA[0])
+	assert.Equal(t, a.Name+"-prometheus", rb.Name)
+	assert.Equal(t, namesA[0], rb.RoleRef.Name)
+	assert.Equal(t, "ClusterRole", rb.RoleRef.Kind)
+	assert.Equal(t, rbacv1.SchemeGroupVersion.Group, rb.RoleRef.APIGroup)
 }
 
 func TestNewAdditionalScrapeConfigsSecret(t *testing.T) {
