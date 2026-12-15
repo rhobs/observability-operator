@@ -16,6 +16,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	stack "github.com/rhobs/observability-operator/pkg/apis/monitoring/v1alpha1"
+	"github.com/rhobs/observability-operator/pkg/controllers/util"
 	"github.com/rhobs/observability-operator/pkg/reconciler"
 )
 
@@ -588,6 +589,6 @@ func newPrometheusPDB(ms *stack.MonitoringStack) *policyv1.PodDisruptionBudget {
 func podLabels(component string, msName string) map[string]string {
 	return map[string]string{
 		"app.kubernetes.io/component": component,
-		"app.kubernetes.io/part-of":   msName,
+		util.PartOfLabel:              util.LabelValue(msName),
 	}
 }

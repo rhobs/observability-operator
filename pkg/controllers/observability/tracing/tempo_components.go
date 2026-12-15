@@ -13,6 +13,7 @@ import (
 
 	obsv1alpha1 "github.com/rhobs/observability-operator/pkg/apis/observability/v1alpha1"
 	uiv1alpha1 "github.com/rhobs/observability-operator/pkg/apis/uiplugin/v1alpha1"
+	"github.com/rhobs/observability-operator/pkg/controllers/observability/capability"
 )
 
 const (
@@ -40,7 +41,7 @@ func tempoStack(instance *obsv1alpha1.ObservabilityInstaller) *tempov1alpha1.Tem
 				Secret: tempov1alpha1.ObjectStorageSecretSpec{
 					Type:           storageType,
 					CredentialMode: credentialMode,
-					Name:           tempoSecretName(instance.Name),
+					Name:           tempoSecretName(instance),
 				},
 			},
 			Template: tempov1alpha1.TempoTemplateSpec{
@@ -70,10 +71,10 @@ func tempoStack(instance *obsv1alpha1.ObservabilityInstaller) *tempov1alpha1.Tem
 			}
 			if tls != nil {
 				if tls.CAConfigMap != nil {
-					tempo.Spec.Storage.TLS.CA = tempoStorageCAConfigMapName(instance.Name)
+					tempo.Spec.Storage.TLS.CA = tempoStorageCAConfigMapName(instance)
 				}
 				if tls.CertSecret != nil {
-					tempo.Spec.Storage.TLS.Cert = tempoStorageSecretName(instance.Name)
+					tempo.Spec.Storage.TLS.Cert = tempoStorageSecretName(instance)
 				}
 				if tls.MinVersion != "" {
 					tempo.Spec.Storage.TLS.MinVersion = tls.MinVersion
@@ -85,22 +86,24 @@ func tempoStack(instance *obsv1alpha1.ObservabilityInstaller) *tempov1alpha1.Tem
 	return tempo
 }
 
+// tempoName returns the TempoStack name. It predates capability.OperandName
+// and is kept because renaming a TempoStack replaces it.
 func tempoName(instance string) string {
 	return instance
 }
 
-func tempoStorageCAConfigMapName(name string) string {
-	return fmt.Sprintf("coo-%s-tempo-storage-ca", name)
+func tempoStorageCAConfigMapName(instance *obsv1alpha1.ObservabilityInstaller) string {
+	return capability.InternalName(instance, "tempo", "storage-ca")
 }
 
 // tempoStorageSecretName returns the name of the secret that contains the TLS cert and key for the object storage.
-func tempoStorageSecretName(name string) string {
-	return fmt.Sprintf("coo-%s-tempo-storage-cert", name)
+func tempoStorageSecretName(instance *obsv1alpha1.ObservabilityInstaller) string {
+	return capability.InternalName(instance, "tempo", "storage-cert")
 }
 
 // tempoSecretName returns the name of the secret that contains the credentials for the object storage.
-func tempoSecretName(name string) string {
-	return fmt.Sprintf("coo-%s-tempo", name)
+func tempoSecretName(instance *obsv1alpha1.ObservabilityInstaller) string {
+	return capability.InternalName(instance, "tempo")
 }
 
 func s3hasHTTPSEndpoint(storageSpec obsv1alpha1.TracingObjectStorageSpec) bool {
@@ -143,7 +146,7 @@ func tempoStackSecrets(ctx context.Context, k8sReader client.Reader, instance ob
 					APIVersion: corev1.SchemeGroupVersion.String(),
 				},
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      tempoStorageCAConfigMapName(instance.Name),
+					Name:      tempoStorageCAConfigMapName(&instance),
 					Namespace: instance.Namespace,
 				},
 				Data: map[string]string{
@@ -168,7 +171,7 @@ func tempoStackSecrets(ctx context.Context, k8sReader client.Reader, instance ob
 					APIVersion: corev1.SchemeGroupVersion.String(),
 				},
 				ObjectMeta: metav1.ObjectMeta{
-					Name:      tempoStorageSecretName(instance.Name),
+					Name:      tempoStorageSecretName(&instance),
 					Namespace: instance.Namespace,
 				},
 			}
@@ -198,7 +201,7 @@ func tempoStackSecrets(ctx context.Context, k8sReader client.Reader, instance ob
 			APIVersion: corev1.SchemeGroupVersion.String(),
 		},
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      tempoSecretName(instance.Name),
+			Name:      tempoSecretName(&instance),
 			Namespace: instance.Namespace,
 		},
 	}

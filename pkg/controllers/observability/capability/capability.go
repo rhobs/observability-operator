@@ -76,10 +76,13 @@ type Capability interface {
 	Desired(context.Context, *obsv1alpha1.ObservabilityInstaller, client.Reader) ([]client.Object, error)
 
 	// SharedInventory lists every resource the capability may share between
-	// installers, such as a cluster-scoped UIPlugin. Shared resources not
-	// desired by any installer are deleted only when all per-installer plans
-	// succeed. It must not depend on any installer, so the list is complete
-	// even when no installer exists. Only identity is used.
+	// installers, such as a cluster-scoped UIPlugin. Shared resources are
+	// created when missing, but only those labelled
+	// app.kubernetes.io/managed-by=observability-operator are updated or
+	// deleted, so a user-created resource with the same name is never touched.
+	// Shared resources not desired by any installer are deleted only when all
+	// per-installer plans succeed. The list must not depend on any installer,
+	// so it is complete even when no installer exists. Only identity is used.
 	SharedInventory() []client.Object
 
 	// SharedDesired returns the shared resources the given installer needs.
@@ -127,6 +130,21 @@ type Capability interface {
 	// capability's operator installs its CRDs. A change to any watched object
 	// reconciles every installer.
 	WatchTypes() []client.Object
+}
+
+// LegacyInventory is an optional interface for capabilities that have renamed
+// resources. Its method lists resources that earlier COO versions created
+// under old names for the given installer, so they are deleted after upgrade. They are
+// never desired and must not be in Inventory.
+//
+// Old names may not be unique, for example cluster-scoped names without the
+// installer namespace, so a legacy resource is deleted only if it is labelled
+// app.kubernetes.io/managed-by=observability-operator; a resource COO did not
+// create is never touched. Deletion follows the same rules as Inventory: it
+// is skipped while Desired fails, and done while the installer is deleted.
+// Only identity is used.
+type LegacyInventory interface {
+	LegacyInventory(*obsv1alpha1.ObservabilityInstaller) []client.Object
 }
 
 // OperatorRequirement describes an OLM operator used by a capability.
