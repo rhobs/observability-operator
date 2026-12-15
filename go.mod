@@ -19,7 +19,7 @@ require (
 	github.com/perses/plugins/timeserieschart v0.13.0
 	github.com/perses/spec v0.2.0
 	github.com/pkg/errors v0.9.1
-	github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring v0.94.1
+	github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring v0.95.2
 	github.com/prometheus/common v0.72.1
 	github.com/rhobs/obo-prometheus-operator v0.94.2-rhobs1
 	github.com/rhobs/obo-prometheus-operator/pkg/apis/monitoring v0.94.2-rhobs1
@@ -39,7 +39,7 @@ require (
 	k8s.io/apiserver v0.37.2
 	k8s.io/client-go v0.37.2
 	k8s.io/component-base v0.37.2
-	k8s.io/utils v0.0.0-20260707023825-cf1189d6abe3
+	k8s.io/utils v0.0.0-20261023123148-ca04ba58ecab
 	sigs.k8s.io/controller-runtime v0.25.3
 )
 
