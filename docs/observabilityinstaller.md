@@ -1,12 +1,12 @@
 # ObservabilityInstaller CRD
 
-The `ObservabilityInstaller` Custom Resource Definition (CRD) provides end-to-end observability capabilities with minimal configuration. It simplifies the deployment and management of observability components such as tracing, and the future logging, monitoring g and OpenTelemetry.
+The `ObservabilityInstaller` Custom Resource Definition (CRD) provides end-to-end observability capabilities with minimal configuration. It simplifies the deployment and management of observability components such as tracing and logging, and in the future monitoring and OpenTelemetry.
 
 ## Overview
 
 The ObservabilityInstaller CRD enables:
 - **Simple Configuration**: Deploy complete observability stacks with minimal YAML
-- **Flexible Capabilities**: Enable/disable tracing, and in the future other capabilities like logging and OpenTelemetry
+- **Flexible Capabilities**: Enable/disable tracing and logging, and in the future other capabilities like OpenTelemetry
 - **Unified Storage**: Configure storage consistently across all observability backends
 - **Operator Management**: Control whether operators are installed automatically
 - **Power User Customization**: Advanced users can customize underlying components via server-side apply
@@ -64,6 +64,14 @@ spec:
               name: minio-secret
               key: access_key_secret
 ```
+
+### Operator channels
+
+COO subscribes to operators from the `redhat-operators` catalog without a
+channel, so OLM uses each package's default channel. The channel is resolved
+when COO creates the subscription and is not changed afterwards: upgrades
+within the channel are automatic, but COO does not move an existing
+subscription to a newer channel when the catalog's default changes.
 
 ### Deploy Without Installing Operators
 
@@ -371,34 +379,30 @@ kubectl -n $NAMESPACE create secret generic gcs-secret \
 --from-file=key.json="$GCS_KEY_FILE_PATH"
 ```
 
-## Future Work
+## Logging capability
 
-### Logging capability
-
-This example shows the logging capability and how multiple capabilities can be configured in a single CR using the same object storage backend.
+Logging requires a `lokiStack` with one object-storage provider.
+`storageClassName`, `size` and `schemas` are required. `schemas` needs at least
+one entry and follows the Loki Operator schema; new installations should use
+`v13` with an effective date of "yesterday". To upgrade the schema later, add a
+new entry with a future effective date rather than editing an existing one.
 
 ```yaml
 apiVersion: observability.openshift.io/v1alpha1
 kind: ObservabilityInstaller
 metadata:
-  name: logging-tracing
+  name: example
   namespace: observability
 spec:
   capabilities:
-    tracing:
-      enabled: true
-      storage:
-        objectStorage:
-          s3:
-            bucket: tempo
-            endpoint: http://minio.minio.svc:9000
-            accessKeyID: tempo
-            accessKeySecret:
-              name: minio-secret
-              key: access_key_secret
     logging:
       enabled: true
-      storage:
+      lokiStack:
+        storageClassName: gp3-csi
+        size: 1x.pico
+        schemas:
+          - version: v13
+            effectiveDate: "2024-10-01"
         objectStorage:
           s3:
             bucket: loki
@@ -410,12 +414,31 @@ spec:
 ```
 
 This configuration:
-- Installs Loki, ClusterLogForwarder, Tempo, and OpenTelemetry operators
-- Creates storage secrets for `LokiStack` and `TempoStack` from the referenced secrets
-- Deploys logging stack with `ClusterLogForwarder` and `LokiStack` in the `observability` namespace
-- Deploys tracing stack with `OpenTelemetryCollector` and `TempoStack` in the `observability` namespace
-- Installs UI plugins for Loki and Tempo
-- Only installs operators for enabled capabilities
+- Installs the Loki and Cluster Logging operators
+- Creates a storage secret for the `LokiStack` from the referenced secret
+- Deploys `example-loki` (`LokiStack`) and `example-logging` (`ClusterLogForwarder`)
+  with collector RBAC in the `observability` namespace. The forwarder collects
+  application and infrastructure logs, not audit logs.
+- Installs the logging console plugin. The plugin is cluster-scoped and shared
+  by all installers: it shows the `LokiStack` of the first installer with
+  logging enabled. "First" means first in the API server's list order, sorted
+  by namespace, then name — a stable order, so every reconcile picks the same
+  installer. Deleting that installer re-points the plugin to the next one in
+  that order, and the plugin is deleted once no installer enables logging.
+
+Tracing and logging can be enabled in the same resource, each with its own
+storage configuration.
+
+Logging differs from tracing in object storage support:
+- `azureWIF` requires `subscriptionID`.
+- `s3STS` and `s3CCO` require `region`.
+- `tls` supports only `caConfigMap`; `certSecret`, `keySecret` and
+  `minVersion` cause reconciliation to fail.
+
+Status is reported in `status.lokistack`, set when the `LokiStack` exists, and
+`status.logging`, set when the `ClusterLogForwarder` is `Ready`.
+
+## Future Work
 
 ### OpenTelemetry capability
 
@@ -457,6 +480,7 @@ This configuration:
 - Also exports trace data to the local Tempo instance
 
 ## References:
+* [How to add a capability](add-a-capability.md) (developer guide)
 * Loki https://loki-operator.dev/docs/object_storage.md/, https://docs.redhat.com/en/documentation/openshift_container_platform/4.17/html/logging/logging-6-2#log6x-logging-loki-cli-install_installing-logging-6-2
 * Tempo https://grafana.com/docs/tempo/latest/setup/operator/object-storage/ and https://docs.redhat.com/en/documentation/openshift_container_platform/4.17/html/distributed_tracing/distr-tracing-tempo-installing#distr-tracing-tempo-object-storage-setup_distr-tracing-tempo-installing
 * Thanos object storage https://github.com/thanos-io/objstore

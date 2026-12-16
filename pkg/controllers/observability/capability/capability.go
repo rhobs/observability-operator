@@ -122,6 +122,10 @@ type Capability interface {
 	// [StatusReadError] to request a retry. The controller requeues after the
 	// shortest RequeueAfter of all capabilities, and the first Err sets the
 	// Reconciled condition to false.
+	//
+	// Desired may copy objects that are not in WatchTypes, such as referenced
+	// credentials. Changes to those do not trigger reconciliation, so the
+	// capability must return RequeueAfter to refresh the copies periodically.
 	UpdateStatus(context.Context, *obsv1alpha1.ObservabilityInstaller, client.Reader) StatusResult
 
 	// WatchTypes lists operand types whose changes trigger reconciliation,
