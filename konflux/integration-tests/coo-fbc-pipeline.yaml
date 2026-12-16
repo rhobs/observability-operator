@@ -48,9 +48,10 @@ spec:
       default: 90m
       description: Time allowed for cluster provisioning, excluding tests
     - name: go_image
-      # The build root from .ci-operator.yaml, pinned to its amd64 image.
-      default: registry.ci.openshift.org/openshift/release@sha256:432f57cac67dec926e16d8dd95f17cbe8046e7a0192a5caba3b90ec91923400d
-      description: Standard CI Go build root with git, gotestsum, and test2json
+      # Go toolset with git and gotestsum, built from konflux/integration-tests/Dockerfile.go-toolset.
+      # Push updates with:  make konflux-go-toolset-push REGISTRY_BASE=quay.io/rhobs
+      default: quay.io/rhobs/observability-operator-go-toolset:latest
+      description: Go build root with git, gotestsum, and test2json for compiling COO e2e tests.
     - name: test_timeout
       default: 60m
       description: Timeout of the existing COO Go e2e suite

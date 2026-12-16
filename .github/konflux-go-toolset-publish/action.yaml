@@ -1,0 +1,23 @@
+name: 'Publish Konflux Go toolset image'
+description: 'Publishes the Konflux Go toolset image'
+inputs:
+  quay_login:
+    description: "Quay login"
+    required: true
+  quay_token:
+    description: "Quay token"
+    required: true
+runs:
+  using: composite
+  steps:
+  - name: Registry Login
+    uses: docker/login-action@465a07811f14bebb1938fbed4728c6a1ff8901fc # v2
+    with:
+      registry: quay.io
+      username: ${{ inputs.quay_login }}
+      password: ${{ inputs.quay_token }}
+
+  - name: Build and publish Go toolset image
+    shell: bash
+    run: |
+      make konflux-go-toolset-push

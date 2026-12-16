@@ -2,7 +2,7 @@ FROM brew.registry.redhat.io/rh-osbs/openshift-golang-builder:rhel_9_1.26 as bui
 
 WORKDIR /workspace
 # Copy the Go Modules manifests
-COPY observability-operator/ .
+COPY . .
 
 ENV GOFLAGS='-mod=readonly'
 ENV GOTOOLCHAIN=local
@@ -11,32 +11,28 @@ ENV GOEXPERIMENT=strictfipsruntime
 
 # Build
 RUN GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -a -tags netgo,osusergo -o manager cmd/operator/main.go
+RUN GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -a -tags netgo,osusergo -o gather ./must-gather/cmd
 
-FROM registry.redhat.io/openshift4/ose-cli-rhel9 AS origincli
-
-RUN OC_PATH=$(which oc); \
-    echo ${OC_PATH}; \
-    cp ${OC_PATH} /tmp/oc
-
-FROM registry.redhat.io/ubi9/ubi-minimal:latest@sha256:8eb2830d0936237fc13a1f2f7e45aecf90d69043380ad167fad0343632937f41
+# ART/Doozer handles base image pinning
+FROM registry.redhat.io/ubi9/ubi-minimal:latest
 WORKDIR /
 
 # skip, only needed for must gather
 # RUN microdnf install -y rsync tar xz
 
-COPY --from=origincli /tmp/oc /usr/bin/oc
-
 COPY --from=builder /workspace/manager .
-COPY --from=builder --chmod=0755 /workspace/must-gather/collection-scripts/* /usr/bin/
+# The must-gather entrypoint is a self-contained Go binary; no oc dependency.
+COPY --from=builder /workspace/gather /usr/bin/gather
 COPY --from=builder /workspace/LICENSE      /licenses/.
 USER 65532:65532
 
 ENTRYPOINT ["/manager"]
 
-ARG VERSION=v1.5.2
+# Kept in sync with VERSION by hack/render-art-bundle.py.
+ARG VERSION=1.6.0
 LABEL com.redhat.component="coo-operator" \
     name="cluster-observability-operator/cluster-observability-rhel9-operator" \
-    cpe="cpe:/a:redhat:cluster_observability_operator:1.5::el9" \
+    cpe="cpe:/a:redhat:cluster_observability_operator:1.6::el9" \
     version="${VERSION}" \
     release="${VERSION}" \
     vendor="Red Hat, Inc." \
