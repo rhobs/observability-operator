@@ -84,6 +84,21 @@ patches:
                 - --thanos-ruler-instance-selector=app.kubernetes.io/managed-by=observability-operator
                 - --watch-referenced-objects-in-all-namespaces=true
                 - --disable-unmanaged-prometheus-configuration=true
+                # The namespace scopes are configurable by cluster admins. The
+                # variables below come from the prometheus-operator-envvars
+                # ConfigMap, which the cluster-observability-operator renders
+                # from the optional cluster-observability-operator ConfigMap.
+                # An empty value means "all namespaces".
+                - --namespaces=$(RESOURCE_NAMESPACES)
+                - --alertmanager-instance-namespaces=$(WORKLOAD_RESOURCE_NAMESPACES)
+                - --prometheus-instance-namespaces=$(WORKLOAD_RESOURCE_NAMESPACES)
+                - --thanos-ruler-instance-namespaces=$(WORKLOAD_RESOURCE_NAMESPACES)
+              envFrom:
+                # Maintained by the cluster-observability-operator. Every key
+                # is always present, so the $(VAR) references above always
+                # resolve.
+                - configMapRef:
+                    name: prometheus-operator-envvars
               resources:
                 requests:
                   cpu: 5m

@@ -7,10 +7,16 @@ import (
 
 	v1 "github.com/rhobs/obo-prometheus-operator/pkg/apis/monitoring/v1"
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	eventsv1 "k8s.io/api/events/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/wait"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	"github.com/rhobs/observability-operator/pkg/controllers/poconfig"
 	"github.com/rhobs/observability-operator/test/e2e/framework"
 )
 
@@ -110,6 +116,146 @@ func TestPrometheusOperatorForOwnedResources(t *testing.T) {
 	for _, tc := range ts {
 		t.Run(tc.name, tc.scenario)
 	}
+}
+
+// TestPrometheusOperatorEnvVarsConfigMap checks that the operator maintains
+// the ConfigMap holding the environment variables of the prometheus-operator
+// deployment, and that it tracks the admin-provided ConfigMap.
+func TestPrometheusOperatorEnvVarsConfigMap(t *testing.T) {
+	f.DumpOnFailure(t, f.DebugNamespaces(f.OperatorNamespace))
+	ctx := context.Background()
+
+	assertEnvVars := func(t *testing.T, resourceNamespaces, workloadResourceNamespaces string) {
+		t.Helper()
+		err := wait.PollUntilContextTimeout(ctx, 5*time.Second, framework.DefaultTestTimeout, true, func(ctx context.Context) (bool, error) {
+			cm := &corev1.ConfigMap{}
+			key := types.NamespacedName{Name: poconfig.EnvVarsConfigMapName, Namespace: f.OperatorNamespace}
+			if err := f.K8sClient.Get(ctx, key, cm); err != nil {
+				return false, client.IgnoreNotFound(err)
+			}
+			// Both keys must always be present so that the $(VAR) references
+			// in the deployment arguments resolve.
+			resource, ok := cm.Data[poconfig.ResourceNamespacesKey]
+			if !ok {
+				return false, nil
+			}
+			workload, ok := cm.Data[poconfig.WorkloadResourceNamespacesKey]
+			if !ok {
+				return false, nil
+			}
+			return resource == resourceNamespaces && workload == workloadResourceNamespaces, nil
+		})
+		if err != nil {
+			t.Fatalf("waiting for %s to hold %q/%q: %v",
+				poconfig.EnvVarsConfigMapName, resourceNamespaces, workloadResourceNamespaces, err)
+		}
+	}
+
+	t.Run("ConfigMap exists with empty values by default", func(t *testing.T) {
+		assertEnvVars(t, "", "")
+	})
+
+	adminKey := types.NamespacedName{Name: poconfig.AdminConfigMapName, Namespace: f.OperatorNamespace}
+
+	// setAdminData creates or updates the admin ConfigMap. It reads the live
+	// object first so that consecutive updates don't conflict.
+	setAdminData := func(t *testing.T, data map[string]string) {
+		t.Helper()
+		admin := &corev1.ConfigMap{
+			TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "ConfigMap"},
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      adminKey.Name,
+				Namespace: adminKey.Namespace,
+			},
+			Data: data,
+		}
+		err := f.K8sClient.Get(ctx, adminKey, &corev1.ConfigMap{})
+		if apierrors.IsNotFound(err) {
+			if err := f.K8sClient.Create(ctx, admin); err != nil {
+				t.Fatal(err)
+			}
+			return
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := f.K8sClient.Update(ctx, admin); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	f.CleanUp(t, func() {
+		f.K8sClient.Delete(ctx, &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: adminKey.Name, Namespace: adminKey.Namespace},
+		})
+	})
+
+	t.Run("admin values are propagated", func(t *testing.T) {
+		setAdminData(t, map[string]string{
+			poconfig.ResourceNamespacesKey:         "ns-a,ns-b",
+			poconfig.WorkloadResourceNamespacesKey: "ns-a",
+		})
+		assertEnvVars(t, "ns-a,ns-b", "ns-a")
+	})
+
+	t.Run("whitespace around items is trimmed", func(t *testing.T) {
+		setAdminData(t, map[string]string{
+			poconfig.ResourceNamespacesKey:         "ns-a, ns-b\n",
+			poconfig.WorkloadResourceNamespacesKey: " ns-a ",
+		})
+		assertEnvVars(t, "ns-a,ns-b", "ns-a")
+	})
+
+	t.Run("invalid values are rejected and the previous ones kept", func(t *testing.T) {
+		setAdminData(t, map[string]string{
+			// A trailing comma would widen the scope to all namespaces.
+			poconfig.ResourceNamespacesKey:         "ns-a,",
+			poconfig.WorkloadResourceNamespacesKey: "Not A Namespace",
+		})
+
+		// The generated ConfigMap keeps the last valid values. Sleep so that
+		// an erroneous update has time to happen and be caught.
+		time.Sleep(15 * time.Second)
+		assertEnvVars(t, "ns-a,ns-b", "ns-a")
+
+		// The admin is told why through an event on their ConfigMap.
+		events := &eventsv1.EventList{}
+		if err := f.K8sClient.List(ctx, events, client.InNamespace(f.OperatorNamespace)); err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, evt := range events.Items {
+			if evt.Regarding.Name == adminKey.Name && evt.Reason == "InvalidConfiguration" {
+				found = true
+				t.Logf("event: %s", evt.Note)
+			}
+		}
+		if !found {
+			t.Fatalf("no InvalidConfiguration event found for the %s configmap", adminKey.Name)
+		}
+
+		// Restore a valid configuration for the subsequent subtests.
+		setAdminData(t, map[string]string{
+			poconfig.ResourceNamespacesKey:         "ns-a,ns-b",
+			poconfig.WorkloadResourceNamespacesKey: "ns-a",
+		})
+		assertEnvVars(t, "ns-a,ns-b", "ns-a")
+	})
+
+	t.Run("removed keys fall back to empty values", func(t *testing.T) {
+		setAdminData(t, map[string]string{poconfig.ResourceNamespacesKey: "ns-a"})
+		assertEnvVars(t, "ns-a", "")
+	})
+
+	t.Run("deleting the admin ConfigMap restores empty values", func(t *testing.T) {
+		admin := &corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Name: adminKey.Name, Namespace: adminKey.Namespace},
+		}
+		if err := f.K8sClient.Delete(ctx, admin); err != nil {
+			t.Fatal(err)
+		}
+		assertEnvVars(t, "", "")
+	})
 }
 
 func newPrometheus(labels map[string]string) *v1.Prometheus {
