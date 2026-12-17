@@ -70,7 +70,7 @@ for file in "$prometheus_file" "$alertmanager_file" "$operator_file"; do
 	fi
 done
 
-if find "$OUTPUT_DIR" -type f -name '*.stderr' -print -quit | grep -q .; then
+if grep -q . < <(find "$OUTPUT_DIR" -type f -name '*.stderr' -print -quit); then
 	echo "must-gather produced stderr artifacts" >&2
 	exit 1
 fi
