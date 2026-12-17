@@ -1,4 +1,4 @@
-package poconfig
+package operatorconfig
 
 import (
 	"context"

@@ -79,9 +79,9 @@ kubectl -n openshift-cluster-observability-operator describe configmap cluster-o
 
 ```
 Events:
-  Type     Reason                From                        Message
-  ----     ------                ----                        -------
-  Warning  InvalidConfiguration  prometheus-operator-config  invalid RESOURCE_NAMESPACES value: "NS_a" isn't a valid namespace name: ...
+  Type     Reason                From             Message
+  ----     ------                ----             -------
+  Warning  InvalidConfiguration  operator-config  invalid RESOURCE_NAMESPACES value: "NS_a" isn't a valid namespace name: ...
 ```
 
 COO reconciles again as soon as the ConfigMap is fixed. Only when

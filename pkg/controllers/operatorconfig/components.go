@@ -1,4 +1,4 @@
-package poconfig
+package operatorconfig
 
 import (
 	"errors"
@@ -12,11 +12,11 @@ import (
 
 const (
 	// name is the name of the controller.
-	name = "prometheus-operator-config"
+	name = "operator-config"
 
 	// AdminConfigMapName is the name of the ConfigMap that cluster admins
-	// create to configure the prometheus-operator deployment. It lives in the
-	// operator's namespace and is optional.
+	// create to configure the operator and the components it deploys. It
+	// lives in the operator's namespace and is optional.
 	AdminConfigMapName = "cluster-observability-operator"
 
 	// EnvVarsConfigMapName is the name of the ConfigMap maintained by the

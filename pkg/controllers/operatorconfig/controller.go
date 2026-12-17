@@ -14,20 +14,20 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-// Package poconfig reconciles the ConfigMap that feeds the environment
-// variables of the prometheus-operator deployment.
+// Package operatorconfig turns the optional admin-provided
+// AdminConfigMapName ConfigMap into the configuration consumed by the
+// operator and the components it deploys.
 //
-// The prometheus-operator deployment is owned by OLM (or package-operator), so
-// its arguments can't be edited in place. Instead they reference environment
-// variables, e.g. --namespaces=$(RESOURCE_NAMESPACES), which are injected from
-// the EnvVarsConfigMapName ConfigMap with envFrom. This controller renders
-// that ConfigMap from the optional admin-provided AdminConfigMapName
-// ConfigMap, always emitting every supported key so that the $(VAR)
-// references always resolve.
+// Today it only renders the environment variables of the prometheus-operator
+// deployment. That deployment is owned by OLM (or package-operator), so its
+// arguments can't be edited in place. Instead they reference environment
+// variables, e.g. --namespaces=$(RESOURCE_NAMESPACES), which are injected
+// from the EnvVarsConfigMapName ConfigMap with envFrom. The controller always
+// emits every supported key so that the $(VAR) references always resolve.
 //
 // Environment variables are only read when a container starts, so changes
 // take effect after the prometheus-operator deployment is restarted.
-package poconfig
+package operatorconfig
 
 import (
 	"context"
@@ -122,7 +122,7 @@ func RegisterWithManager(mgr ctrl.Manager, namespace string) error {
 
 func (rm resourceManager) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
 	logger := rm.logger.WithValues("configmap", req.NamespacedName)
-	logger.Info("Reconciling prometheus-operator configuration")
+	logger.Info("Reconciling operator configuration")
 
 	// The desired state is always derived from the admin ConfigMap, whichever
 	// of the two watched ConfigMaps triggered this reconciliation.

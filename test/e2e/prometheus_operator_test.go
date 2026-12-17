@@ -16,7 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	"github.com/rhobs/observability-operator/pkg/controllers/poconfig"
+	"github.com/rhobs/observability-operator/pkg/controllers/operatorconfig"
 	"github.com/rhobs/observability-operator/test/e2e/framework"
 )
 
@@ -129,17 +129,17 @@ func TestPrometheusOperatorEnvVarsConfigMap(t *testing.T) {
 		t.Helper()
 		err := wait.PollUntilContextTimeout(ctx, 5*time.Second, framework.DefaultTestTimeout, true, func(ctx context.Context) (bool, error) {
 			cm := &corev1.ConfigMap{}
-			key := types.NamespacedName{Name: poconfig.EnvVarsConfigMapName, Namespace: f.OperatorNamespace}
+			key := types.NamespacedName{Name: operatorconfig.EnvVarsConfigMapName, Namespace: f.OperatorNamespace}
 			if err := f.K8sClient.Get(ctx, key, cm); err != nil {
 				return false, client.IgnoreNotFound(err)
 			}
 			// Both keys must always be present so that the $(VAR) references
 			// in the deployment arguments resolve.
-			resource, ok := cm.Data[poconfig.ResourceNamespacesKey]
+			resource, ok := cm.Data[operatorconfig.ResourceNamespacesKey]
 			if !ok {
 				return false, nil
 			}
-			workload, ok := cm.Data[poconfig.WorkloadResourceNamespacesKey]
+			workload, ok := cm.Data[operatorconfig.WorkloadResourceNamespacesKey]
 			if !ok {
 				return false, nil
 			}
@@ -147,7 +147,7 @@ func TestPrometheusOperatorEnvVarsConfigMap(t *testing.T) {
 		})
 		if err != nil {
 			t.Fatalf("waiting for %s to hold %q/%q: %v",
-				poconfig.EnvVarsConfigMapName, resourceNamespaces, workloadResourceNamespaces, err)
+				operatorconfig.EnvVarsConfigMapName, resourceNamespaces, workloadResourceNamespaces, err)
 		}
 	}
 
@@ -155,7 +155,7 @@ func TestPrometheusOperatorEnvVarsConfigMap(t *testing.T) {
 		assertEnvVars(t, "", "")
 	})
 
-	adminKey := types.NamespacedName{Name: poconfig.AdminConfigMapName, Namespace: f.OperatorNamespace}
+	adminKey := types.NamespacedName{Name: operatorconfig.AdminConfigMapName, Namespace: f.OperatorNamespace}
 
 	// setAdminData creates or updates the admin ConfigMap. It reads the live
 	// object first so that consecutive updates don't conflict.
@@ -192,16 +192,16 @@ func TestPrometheusOperatorEnvVarsConfigMap(t *testing.T) {
 
 	t.Run("admin values are propagated", func(t *testing.T) {
 		setAdminData(t, map[string]string{
-			poconfig.ResourceNamespacesKey:         "ns-a,ns-b",
-			poconfig.WorkloadResourceNamespacesKey: "ns-a",
+			operatorconfig.ResourceNamespacesKey:         "ns-a,ns-b",
+			operatorconfig.WorkloadResourceNamespacesKey: "ns-a",
 		})
 		assertEnvVars(t, "ns-a,ns-b", "ns-a")
 	})
 
 	t.Run("whitespace around items is trimmed", func(t *testing.T) {
 		setAdminData(t, map[string]string{
-			poconfig.ResourceNamespacesKey:         "ns-a, ns-b\n",
-			poconfig.WorkloadResourceNamespacesKey: " ns-a ",
+			operatorconfig.ResourceNamespacesKey:         "ns-a, ns-b\n",
+			operatorconfig.WorkloadResourceNamespacesKey: " ns-a ",
 		})
 		assertEnvVars(t, "ns-a,ns-b", "ns-a")
 	})
@@ -209,8 +209,8 @@ func TestPrometheusOperatorEnvVarsConfigMap(t *testing.T) {
 	t.Run("invalid values are rejected and the previous ones kept", func(t *testing.T) {
 		setAdminData(t, map[string]string{
 			// A trailing comma would widen the scope to all namespaces.
-			poconfig.ResourceNamespacesKey:         "ns-a,",
-			poconfig.WorkloadResourceNamespacesKey: "Not A Namespace",
+			operatorconfig.ResourceNamespacesKey:         "ns-a,",
+			operatorconfig.WorkloadResourceNamespacesKey: "Not A Namespace",
 		})
 
 		// The generated ConfigMap keeps the last valid values. Sleep so that
@@ -236,14 +236,14 @@ func TestPrometheusOperatorEnvVarsConfigMap(t *testing.T) {
 
 		// Restore a valid configuration for the subsequent subtests.
 		setAdminData(t, map[string]string{
-			poconfig.ResourceNamespacesKey:         "ns-a,ns-b",
-			poconfig.WorkloadResourceNamespacesKey: "ns-a",
+			operatorconfig.ResourceNamespacesKey:         "ns-a,ns-b",
+			operatorconfig.WorkloadResourceNamespacesKey: "ns-a",
 		})
 		assertEnvVars(t, "ns-a,ns-b", "ns-a")
 	})
 
 	t.Run("removed keys fall back to empty values", func(t *testing.T) {
-		setAdminData(t, map[string]string{poconfig.ResourceNamespacesKey: "ns-a"})
+		setAdminData(t, map[string]string{operatorconfig.ResourceNamespacesKey: "ns-a"})
 		assertEnvVars(t, "ns-a", "")
 	})
 

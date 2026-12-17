@@ -34,7 +34,7 @@ import (
 	tqctrl "github.com/rhobs/observability-operator/pkg/controllers/monitoring/thanos-querier"
 	obsctrl "github.com/rhobs/observability-operator/pkg/controllers/observability"
 	opctrl "github.com/rhobs/observability-operator/pkg/controllers/operator"
-	poconfigctrl "github.com/rhobs/observability-operator/pkg/controllers/poconfig"
+	opcfgctrl "github.com/rhobs/observability-operator/pkg/controllers/operatorconfig"
 	uictrl "github.com/rhobs/observability-operator/pkg/controllers/uiplugin"
 	ctrlutil "github.com/rhobs/observability-operator/pkg/controllers/util"
 )
@@ -365,11 +365,11 @@ func New(ctx context.Context, cfg *OperatorConfiguration) (*Operator, error) {
 		return nil, fmt.Errorf("unable to register the thanos querier controller with the manager: %w", err)
 	}
 
-	// The prometheus-operator deployment ships with both the Kubernetes and
-	// the OpenShift variants, hence the controller isn't gated on the
-	// OpenShift feature gate.
-	if err := poconfigctrl.RegisterWithManager(mgr, cfg.Namespace); err != nil {
-		return nil, fmt.Errorf("unable to register the prometheus operator config controller with the manager: %w", err)
+	// The prometheus-operator deployment, which this controller configures,
+	// ships with both the Kubernetes and the OpenShift variants, hence the
+	// controller isn't gated on the OpenShift feature gate.
+	if err := opcfgctrl.RegisterWithManager(mgr, cfg.Namespace); err != nil {
+		return nil, fmt.Errorf("unable to register the operator config controller with the manager: %w", err)
 	}
 
 	if cfg.FeatureGates.OpenShift.Enabled {
