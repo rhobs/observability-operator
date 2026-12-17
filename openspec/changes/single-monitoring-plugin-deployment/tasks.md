@@ -11,7 +11,7 @@ archived.
 
 ## 2. Shared ownership primitives
 
-- [ ] 2.1 Implement the guarded shared policy updater, shared owned updater and owned deleter, sharing one name reservation, and verify tests cover legacy conversion, exact owner replacement, UID/resource-version guards, spoofed ownership, races and admission changes (`pkg/reconciler`)
+- [x] 2.1 Implement the guarded shared policy updater, shared owned updater and owned deleter, sharing one name reservation, and verify tests cover legacy conversion, exact owner replacement, UID/resource-version guards, spoofed ownership, races and admission changes (`pkg/reconciler`)
 
 ## 3. Frontend and backend split
 

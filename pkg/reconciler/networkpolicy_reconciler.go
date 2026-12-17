@@ -8,7 +8,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
@@ -20,12 +19,22 @@ type networkPolicyReconciler struct {
 	resourceOwner metav1.Object
 	apiReader     client.Reader
 	present       bool
+	shared        bool
 }
 
 // NewNetworkPolicyUpdater reconciles a policy without adopting an existing policy
 // unless its controller reference identifies the requested owner, including UID.
 func NewNetworkPolicyUpdater(resource *networkingv1.NetworkPolicy, owner metav1.Object, apiReader client.Reader) Reconciler {
 	return NewOptionalNetworkPolicyUpdater(resource, owner, apiReader, true)
+}
+
+// NewSharedNetworkPolicyUpdater requires prepared non-controller owner references.
+// Existing policies must share an exact owner identity with the desired policy;
+// a matching legacy controller owner can be converted in place. With no overlap,
+// wait for GC rather than adopting a policy from a previous owner's incarnation.
+// apiReader must bypass the cache, just as for NewNetworkPolicyUpdater.
+func NewSharedNetworkPolicyUpdater(resource *networkingv1.NetworkPolicy, apiReader client.Reader) Reconciler {
+	return networkPolicyReconciler{resource: resource, apiReader: apiReader, present: true, shared: true}
 }
 
 // NewNetworkPolicyDeleter deletes only a policy controlled by the requested owner.
@@ -42,56 +51,80 @@ func NewOptionalNetworkPolicyUpdater(resource *networkingv1.NetworkPolicy, owner
 }
 
 func (r networkPolicyReconciler) Reconcile(ctx context.Context, c client.Client, scheme *runtime.Scheme) error {
+	desired, err := r.desiredPolicy(scheme)
+	if err != nil {
+		return err
+	}
+	current, err := r.readOrReserve(ctx, c, desired)
+	if err != nil || current == nil {
+		return err
+	}
+	return r.reconcileExisting(ctx, c, current, desired)
+}
+
+func (r networkPolicyReconciler) desiredPolicy(scheme *runtime.Scheme) (*networkingv1.NetworkPolicy, error) {
 	desired := r.resource.DeepCopy()
 	key := client.ObjectKeyFromObject(desired)
 	if desired.Name == "" || desired.Namespace == "" {
-		return fmt.Errorf("NetworkPolicy %s: name and namespace must be set", key)
+		return nil, fmt.Errorf("NetworkPolicy %s: name and namespace must be set", key)
 	}
-	if r.resourceOwner.GetUID() == "" {
-		return fmt.Errorf("NetworkPolicy %s: controller owner UID must be set", key)
-	}
-	// SetControllerReference rejects cross-namespace owners rather than silently
-	// omitting the reference as the generic Updater does.
-	if err := controllerutil.SetControllerReference(r.resourceOwner, desired, scheme); err != nil {
-		return fmt.Errorf("NetworkPolicy %s: failed to set controller reference: %w", key, err)
+	if r.shared {
+		if err := validateSharedOwners(desired.OwnerReferences); err != nil {
+			return nil, fmt.Errorf("NetworkPolicy %s: %w", key, err)
+		}
+		util.AddCommonLabels(desired, desired.Name)
+	} else {
+		if r.resourceOwner.GetUID() == "" {
+			return nil, fmt.Errorf("NetworkPolicy %s: controller owner UID must be set", key)
+		}
+		// Unlike the generic updater, reject cross-namespace owners.
+		if err := controllerutil.SetControllerReference(r.resourceOwner, desired, scheme); err != nil {
+			return nil, fmt.Errorf("NetworkPolicy %s: failed to set controller reference: %w", key, err)
+		}
+		util.AddCommonLabels(desired, r.resourceOwner.GetName())
 	}
 	desired.SetGroupVersionKind(networkingv1.SchemeGroupVersion.WithKind("NetworkPolicy"))
-	util.AddCommonLabels(desired, r.resourceOwner.GetName())
+	return desired, nil
+}
 
+func (r networkPolicyReconciler) readOrReserve(ctx context.Context, c client.Client, desired *networkingv1.NetworkPolicy) (*networkingv1.NetworkPolicy, error) {
+	key := client.ObjectKeyFromObject(desired)
 	current := &networkingv1.NetworkPolicy{}
 	err := c.Get(ctx, key, current)
 	if err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("NetworkPolicy %s: failed to get: %w", key, err)
+		return nil, fmt.Errorf("NetworkPolicy %s: failed to get: %w", key, err)
 	}
-	if apierrors.IsNotFound(err) && r.present {
-		// SSA is an upsert: applying after a NotFound could adopt a foreign
-		// policy created concurrently. Reserve the name with an atomic Create
-		// first, then use SSA to manage the policy we just created.
-		current = desired.DeepCopy()
-		err = c.Create(ctx, current, client.FieldOwner("observability-operator"))
-		if err != nil && !apierrors.IsAlreadyExists(err) {
-			return fmt.Errorf("NetworkPolicy %s: failed to create: %w", key, err)
+	if err == nil {
+		return current, nil
+	}
+	// Policies outside the cache's label selector still exist on the API server:
+	// reserveName re-reads them uncached after AlreadyExists, and a deletion
+	// re-reads before treating a cache miss as completed.
+	current = &networkingv1.NetworkPolicy{}
+	if r.present {
+		live, _, err := reserveName(ctx, c, r.apiReader, desired, current)
+		if err != nil {
+			return nil, fmt.Errorf("NetworkPolicy %s: failed to read or reserve: %w", key, err)
 		}
+		return live.(*networkingv1.NetworkPolicy), nil
 	}
-	if apierrors.IsNotFound(err) || apierrors.IsAlreadyExists(err) {
-		// A policy leaving the cache's label selector produces a delete event,
-		// but still exists on the API server. Read it directly after an
-		// AlreadyExists, or before treating a cache miss as a completed deletion.
-		current = &networkingv1.NetworkPolicy{}
-		if err := r.apiReader.Get(ctx, key, current); err != nil {
-			if !r.present && apierrors.IsNotFound(err) {
-				return nil
-			}
-			return fmt.Errorf("NetworkPolicy %s: failed to get uncached: %w", key, err)
-		}
+	err = r.apiReader.Get(ctx, key, current)
+	if apierrors.IsNotFound(err) {
+		return nil, nil
 	}
-	// Also check the Create response in case admission changed the owner.
-	if err := checkNetworkPolicyController(current, *metav1.GetControllerOf(desired)); err != nil {
+	if err != nil {
+		return nil, fmt.Errorf("NetworkPolicy %s: failed to get uncached: %w", key, err)
+	}
+	return current, nil
+}
+
+func (r networkPolicyReconciler) reconcileExisting(ctx context.Context, c client.Client, current, desired *networkingv1.NetworkPolicy) error {
+	key := client.ObjectKeyFromObject(desired)
+	// This includes Create responses: admission may have changed the owner.
+	if err := r.checkOwners(current, desired); err != nil {
 		return err
 	}
-
 	if !r.present {
-		// Protect against both replacement and ownership changes after the Get.
 		if err := c.Delete(ctx, current, client.Preconditions{
 			UID: &current.UID, ResourceVersion: &current.ResourceVersion,
 		}); client.IgnoreNotFound(err) != nil {
@@ -99,23 +132,33 @@ func (r networkPolicyReconciler) Reconcile(ctx context.Context, c client.Client,
 		}
 		return nil
 	}
-
-	// Protect the ownership check against concurrent edits or replacement, and
-	// prevent SSA from recreating a policy deleted after the Get.
+	if r.shared {
+		if err := replaceSharedOwners(ctx, c, current, desired.OwnerReferences); err != nil {
+			return err
+		}
+	}
+	// Guard against concurrent edits/replacement, and never recreate a policy
+	// deleted after the ownership check.
 	desired.UID = current.UID
 	desired.ResourceVersion = current.ResourceVersion
-	if err := c.Apply(ctx, &clientObjectApplyConfig{obj: desired}, client.ForceOwnership, client.FieldOwner("observability-operator")); err != nil {
+	if err := c.Apply(ctx, &clientObjectApplyConfig{obj: desired}, client.ForceOwnership, client.FieldOwner(fieldManager)); err != nil {
 		return fmt.Errorf("NetworkPolicy %s: failed to apply: %w", key, err)
 	}
 	return nil
 }
 
+func (r networkPolicyReconciler) checkOwners(current, desired *networkingv1.NetworkPolicy) error {
+	if r.shared {
+		return CheckSharedOwners(current, desired.OwnerReferences)
+	}
+	return checkNetworkPolicyController(current, *metav1.GetControllerOf(desired))
+}
 func checkNetworkPolicyController(policy *networkingv1.NetworkPolicy, expected metav1.OwnerReference) error {
 	actual := metav1.GetControllerOf(policy)
 	// API versions may change across an upgrade, but the GroupKind, name, and
 	// UID must still identify the exact same controller object.
 	if actual == nil || actual.UID != expected.UID || actual.Name != expected.Name ||
-		schema.FromAPIVersionAndKind(actual.APIVersion, actual.Kind).GroupKind() != schema.FromAPIVersionAndKind(expected.APIVersion, expected.Kind).GroupKind() {
+		ownerGroupKind(*actual) != ownerGroupKind(expected) {
 		return fmt.Errorf("NetworkPolicy %s: ownership conflict: expected controller %s %s %s (UID %s), got %v",
 			client.ObjectKeyFromObject(policy), expected.APIVersion, expected.Kind, expected.Name, expected.UID, actual)
 	}

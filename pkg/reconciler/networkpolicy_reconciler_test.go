@@ -444,9 +444,13 @@ func TestNetworkPolicyUncachedReadErrors(t *testing.T) {
 				},
 			})
 			err := NewOptionalNetworkPolicyUpdater(desired, owner, apiReader, tc.present).Reconcile(context.Background(), networkPolicyCacheMissClient(base), scheme)
-			if !tc.present && tc.notFound {
+			switch {
+			case !tc.present && tc.notFound:
 				require.NoError(t, err)
-			} else {
+			case tc.notFound:
+				// Created and deleted by someone else since the Create.
+				require.True(t, apierrors.IsConflict(err), "want conflict, got %v", err)
+			default:
 				require.ErrorIs(t, err, failure)
 			}
 			actual := &networkingv1.NetworkPolicy{}
