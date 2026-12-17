@@ -78,6 +78,29 @@ kind delete cluster --name obs-operator
 
 **Note:** The old `hack/kind/setup.sh` script is deprecated but still works for backward compatibility - it forwards to the new unified script.
 
+## Isolated UIPlugin API-server tests
+
+The shared Monitoring controller has opt-in envtest coverage:
+
+```sh
+COO_ENVTEST=1 go test ./pkg/controllers/uiplugin -run '^TestSharedControllerAPIServer' -count=1 -v
+```
+
+Without `COO_ENVTEST=1`, these tests skip, including under `make test-unit`.
+They always start isolated local API-server/etcd processes and never use your
+kubeconfig's cluster. By default, envtest downloads and caches binaries; set
+`ENVTEST_K8S_VERSION` to override the default in `shared_envtest_test.go`, or set
+`KUBEBUILDER_ASSETS` to an existing envtest binary directory to run offline.
+
+Coverage includes native Deployment selector immutability, Service allocation
+retention, exact owner-reference replacement, publication gating, frontend
+withdrawal, marked frontend RBAC retirement/recreation, and Perses datasource/
+dashboard SSA and cleanup. The tests install
+COO's real UIPlugin CRD, but permissive fixtures for external APIs: they do not
+validate OpenShift/Perses admission or operator behavior. Deployment availability
+is set explicitly because envtest has no workload controllers. Garbage collection,
+actual workloads, console behavior, and full upgrades still require cluster E2E.
+
 ## Running End to End tests
 
 To run the E2E tests locally against the kind cluster that was setup following

@@ -13,6 +13,7 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
@@ -104,4 +105,11 @@ func reconcileComponents(t *testing.T, c *componentRecordingClient, components [
 	for _, component := range components {
 		assert.NilError(t, component.Reconcile(context.Background(), c, c.scheme))
 	}
+}
+
+// liveReconcile drives the shared reconciliation the controller runs for every
+// UIPlugin event; the requested CR does not change the shared outcome.
+func liveReconcile(t *testing.T, rm resourceManager, _ string) (ctrl.Result, error) {
+	t.Helper()
+	return rm.reconcileSharedUIPlugins(t.Context())
 }

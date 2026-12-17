@@ -351,7 +351,7 @@ func (rm resourceManager) registerPluginWithConsole(ctx context.Context, pluginI
 		return nil
 	}
 
-	patch := client.MergeFrom(cluster.DeepCopy())
+	patch := client.MergeFromWithOptions(cluster.DeepCopy(), client.MergeFromWithOptimisticLock{})
 	cluster.Spec.Plugins = append(cluster.Spec.Plugins, pluginInfo.ConsoleName)
 	return rm.k8sClient.Patch(ctx, cluster, patch)
 }
@@ -366,7 +366,7 @@ func (rm resourceManager) deregisterPluginFromConsole(ctx context.Context, plugi
 		return nil
 	}
 
-	patch := client.MergeFrom(cluster.DeepCopy())
+	patch := client.MergeFromWithOptions(cluster.DeepCopy(), client.MergeFromWithOptimisticLock{})
 	cluster.Spec.Plugins = slices.DeleteFunc(cluster.Spec.Plugins, func(currentPluginName string) bool {
 		return currentPluginName == pluginConsoleName
 	})

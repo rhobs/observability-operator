@@ -305,6 +305,30 @@ func clusterScopedRBAC(object client.Object) bool {
 	return false
 }
 
+// identitySet holds the identities of objects that a cleanup must not touch.
+type identitySet map[objectIdentity]bool
+
+func (s identitySet) add(objects ...client.Object) {
+	for _, object := range objects {
+		s[identityOf(object)] = true
+	}
+}
+
+// exclude returns the objects whose identity is not in the set, each identity once.
+func (s identitySet) exclude(objects []client.Object) []client.Object {
+	seen := identitySet{}
+	var kept []client.Object
+	for _, object := range objects {
+		identity := identityOf(object)
+		if s[identity] || seen[identity] {
+			continue
+		}
+		seen[identity] = true
+		kept = append(kept, object)
+	}
+	return kept
+}
+
 // mergeSharedRBAC treats disagreeing desired objects as a conflict rather than a silent
 // winner, and rebinds every subject to the shared frontend service account.
 func mergeSharedRBAC(signals []sharedSignal, namespace string) ([]client.Object, error) {

@@ -52,6 +52,13 @@ func pluginBackendReconcilers(plugin *uiv1alpha1.UIPlugin, info UIPluginInfo, lo
 	return backendReconcilers(plugin, info, logger, apiReader, features)
 }
 
+// sharedBackendReconcilers assembles the backends for the shared path. Korrel8r
+// is excluded, policy included: applySharedKorrel8r reconciles one instance
+// owned by the shared TroubleshootingPanel contributor.
+func sharedBackendReconcilers(plugin *uiv1alpha1.UIPlugin, info UIPluginInfo, logger logr.Logger, apiReader client.Reader) []reconciler.Reconciler {
+	return backendReconcilers(plugin, info, logger, apiReader, pluginBackendFeatures(plugin, info))
+}
+
 func backendReconcilers(plugin *uiv1alpha1.UIPlugin, info UIPluginInfo, logger logr.Logger, apiReader client.Reader, features backendFeatures) []reconciler.Reconciler {
 	components := pluginBackendNetworkPolicyReconcilers(plugin, info, apiReader, features)
 	switch plugin.Spec.Type {

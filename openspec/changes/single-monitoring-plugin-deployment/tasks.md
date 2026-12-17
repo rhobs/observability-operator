@@ -29,11 +29,11 @@ archived.
 
 ## 5. Shared reconciliation
 
-- [ ] 5.1 Gate ConsolePlugin publication and obsolete per-type frontend retirement on a current Available Deployment, and verify tests cover pending/available rollout, renamed CR cutover, registration migration, guarded deletion and backend preservation (`shared_reconcile.go`, `shared_cleanup.go`)
-- [ ] 5.2 Implement disabled/last-contributor teardown with an uncached re-list, preflight ownership checks, deregistration before deletion and a legacy-Monitoring block, and verify tests cover re-enable races, stale empty plans, interrupted deletes and concurrent console edits (`shared_teardown.go`)
-- [ ] 5.3 Mark copied frontend RBAC and retire it only after a full rollout, and verify tests cover all four RBAC kinds, desired/unmarked/other-namespace preservation, changed contributor snapshots and changed candidate metadata (`shared_rbac.go`)
-- [ ] 5.4 Reconcile one shared Korrel8r instance owned by the TroubleshootingPanel contributor and removed without it, and verify tests cover its sole ownership, removal after the panel leaves (including a stale co-owner), Logging-only non-creation, legacy-routed and legacy-controlled instances and the shared service account (`shared_korrel8r.go`)
-- [ ] 5.5 Add isolated API-server tests for native SSA, immutable selector takeover, Service cluster-IP preservation, exact owner replacement, availability-gated registration and Perses enable/disable, and verify they pass with `COO_ENVTEST=1` (`shared_envtest_test.go`)
+- [x] 5.1 Gate ConsolePlugin publication and obsolete per-type frontend retirement on a current Available Deployment, and verify tests cover pending/available rollout, renamed CR cutover, registration migration, guarded deletion and backend preservation (`shared_reconcile.go`, `shared_cleanup.go`)
+- [x] 5.2 Implement disabled/last-contributor teardown with an uncached re-list, preflight ownership checks, deregistration before deletion and a legacy-Monitoring block, and verify tests cover re-enable races, stale empty plans, interrupted deletes and concurrent console edits (`shared_teardown.go`)
+- [x] 5.3 Mark copied frontend RBAC and retire it only after a full rollout, and verify tests cover all four RBAC kinds, desired/unmarked/other-namespace preservation, changed contributor snapshots and changed candidate metadata (`shared_rbac.go`)
+- [x] 5.4 Reconcile one shared Korrel8r instance owned by the TroubleshootingPanel contributor and removed without it, and verify tests cover its sole ownership, removal after the panel leaves (including a stale co-owner), Logging-only non-creation, legacy-routed and legacy-controlled instances and the shared service account (`shared_korrel8r.go`)
+- [x] 5.5 Add isolated API-server tests for native SSA, immutable selector takeover, Service cluster-IP preservation, exact owner replacement, availability-gated registration and Perses enable/disable, and verify they pass with `COO_ENVTEST=1` (`shared_envtest_test.go`)
 
 ## 6. Controller routing
 
