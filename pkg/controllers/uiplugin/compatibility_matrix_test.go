@@ -43,6 +43,18 @@ func TestCompatibilityMatrixMaxVersions(t *testing.T) {
 	}
 }
 
+var sharedSignalTypes = []uiv1alpha1.UIPluginType{
+	uiv1alpha1.TypeMonitoring, uiv1alpha1.TypeLogging,
+	uiv1alpha1.TypeDistributedTracing, uiv1alpha1.TypeTroubleshootingPanel,
+}
+
+// An all-off matrix is not an empty contributor set: the controller must take
+// no shared action at all rather than tear the shared frontend down.
+func TestCompatibilityMatrixWithoutSharedSignals(t *testing.T) {
+	disableSharedSignalForTest(t, sharedSignalTypes...)
+	assert.Assert(t, !sharedDeploymentEnabled("4.22.0"))
+}
+
 func TestLookupImageAndFeatures(t *testing.T) {
 	for _, tc := range []struct {
 		pluginType       uiv1alpha1.UIPluginType

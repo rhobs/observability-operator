@@ -19,6 +19,10 @@ const (
 	persesServiceName   = "perses"
 	PersesUserFSGroupID = int64(65534)
 
+	// Proxies and service ports served by the monitoring plugin deployment itself.
+	alertmanagerProxyAlias = "alertmanager-proxy"
+	thanosProxyAlias       = "thanos-proxy"
+
 	persesCASourceDir = "/ca"
 )
 
@@ -108,14 +112,14 @@ func addAcmAlertingProxy(pluginInfo *UIPluginInfo, name string, namespace string
 	)
 	pluginInfo.Proxies = append(pluginInfo.Proxies,
 		PluginProxy{
-			Alias:            "alertmanager-proxy",
+			Alias:            alertmanagerProxyAlias,
 			ServiceName:      name,
 			ServiceNamespace: namespace,
 			ServicePort:      9444,
 			Authorize:        true,
 		},
 		PluginProxy{
-			Alias:            "thanos-proxy",
+			Alias:            thanosProxyAlias,
 			ServiceName:      name,
 			ServiceNamespace: namespace,
 			ServicePort:      9445,
@@ -127,7 +131,11 @@ func addAcmAlertingProxy(pluginInfo *UIPluginInfo, name string, namespace string
 func createMonitoringPluginInfo(plugin *uiv1alpha1.UIPlugin, namespace, name, image string, features []string, healthAnalyzerImage string, persesImage string) (*UIPluginInfo, error) {
 	config := plugin.Spec.Monitoring
 	if config == nil {
-		return nil, fmt.Errorf("monitoring configuration can not be empty for plugin type %s", plugin.Spec.Type)
+		// The section is optional in the API: a Monitoring CR without one is an
+		// inactive withdrawal (no enabled features), matching the all-disabled case.
+		disabled := getBasePluginInfo(namespace, name, image)
+		disabled.AreMonitoringFeatsDisabled = true
+		return disabled, fmt.Errorf("all uiplugin monitoring configurations are invalid or not supported in this cluster version")
 	}
 
 	// Determine feature enablement and configuration validity.
@@ -192,13 +200,13 @@ func newMonitoringService(name string, namespace string) *corev1.Service {
 				},
 				{
 					Port:       9444,
-					Name:       "alertmanager-proxy",
+					Name:       alertmanagerProxyAlias,
 					Protocol:   corev1.ProtocolTCP,
 					TargetPort: intstr.FromInt32(9444),
 				},
 				{
 					Port:       9445,
-					Name:       "thanos-proxy",
+					Name:       thanosProxyAlias,
 					Protocol:   corev1.ProtocolTCP,
 					TargetPort: intstr.FromInt32(9445),
 				},

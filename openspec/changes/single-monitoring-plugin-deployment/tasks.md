@@ -19,13 +19,13 @@ archived.
 
 ## 4. Shared frontend model
 
-- [ ] 4.1 Implement deterministic placement merging with conflict attribution and verify table-driven tests cover all 16 presence combinations, toleration deduplication, order independence and no input aliasing (`shared_placement.go`)
-- [ ] 4.2 Implement the pure shared-state renderer over resolved contributors and verify tests cover the nil-state/errors distinction, duplicate contributors, adding/removing contributors and merged Deployment/Service input (`shared_state.go`)
-- [ ] 4.3 Merge features, `config.yaml` sections, proxies and frontend RBAC targeting `monitoring-sa`, and verify tests cover flag unions, `backend`/`loki` retargeting, external backend preservation, tenant-role exclusion, the TroubleshootingPanel-only `korrel8r` proxy and conflicting aliases/TLS (`shared_state.go`)
-- [ ] 4.4 Treat a CR with every optional Monitoring section absent or invalid as inactive, while a configured-but-disabled section stays a valid base-feature contributor, and verify both cases in tests (`shared_state_test.go`, `shared_plan_test.go`)
-- [ ] 4.5 Omit the `config.yaml` section of an unconfigured signal, so images without the per-signal timeout schema still parse the file, and verify features stay enabled (`TestRenderSharedStateOmitsUnconfiguredSections`)
-- [ ] 4.6 Add explicit `SharedDeployment` matrix gating with every signal off, and verify an all-off matrix selects no shared action (`compatibility_matrix.go`)
-- [ ] 4.7 Implement list-all planning and shared status calculation, and verify tests cover deleting/absent/invalid contributors, mixed plans, placement scoping, status idempotence and preserved conditions (`shared_plan.go`, `shared_status.go`)
+- [x] 4.1 Implement deterministic placement merging with conflict attribution and verify table-driven tests cover all 16 presence combinations, toleration deduplication, order independence and no input aliasing (`shared_placement.go`)
+- [x] 4.2 Implement the pure shared-state renderer over resolved contributors and verify tests cover the nil-state/errors distinction, duplicate contributors, adding/removing contributors and merged Deployment/Service input (`shared_state.go`)
+- [x] 4.3 Merge features, `config.yaml` sections, proxies and frontend RBAC targeting `monitoring-sa`, and verify tests cover flag unions, `backend`/`loki` retargeting, external backend preservation, tenant-role exclusion, the TroubleshootingPanel-only `korrel8r` proxy and conflicting aliases/TLS (`shared_state.go`)
+- [x] 4.4 Treat a CR with every optional Monitoring section absent or invalid as inactive, while a configured-but-disabled section stays a valid base-feature contributor, and verify both cases in tests (`shared_state_test.go`, `shared_plan_test.go`)
+- [x] 4.5 Omit the `config.yaml` section of an unconfigured signal, so images without the per-signal timeout schema still parse the file, and verify features stay enabled (`TestRenderSharedStateOmitsUnconfiguredSections`)
+- [x] 4.6 Add explicit `SharedDeployment` matrix gating with every signal off, and verify an all-off matrix selects no shared action (`compatibility_matrix.go`)
+- [x] 4.7 Implement list-all planning and shared status calculation, and verify tests cover deleting/absent/invalid contributors, mixed plans, placement scoping, status idempotence and preserved conditions (`shared_plan.go`, `shared_status.go`)
 
 ## 5. Shared reconciliation
 

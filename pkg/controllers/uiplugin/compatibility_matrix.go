@@ -3,6 +3,7 @@ package uiplugin
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"golang.org/x/mod/semver"
@@ -27,8 +28,12 @@ type CompatibilityEntry struct {
 	// Maximal OpenShift version supporting this plugin (exclusive).
 	MaxClusterVersion string
 	ImageKey          string
-	SupportLevel      SupportLevel
-	Features          []string
+	// SharedDeployment routes this signal through the aggregated frontend.
+	// It is explicit rather than inferred from ImageKey: Monitoring used the
+	// ui-monitoring image before shared-deployment support existed.
+	SharedDeployment bool
+	SupportLevel     SupportLevel
+	Features         []string
 }
 
 type ListFunction func(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error
@@ -68,6 +73,15 @@ var compatibilityMatrix = []CompatibilityEntry{
 		// based on the cluster version and and UIPlugin CR configurations
 		Features: []string{},
 	},
+}
+
+// sharedDeploymentEnabled reports whether any signal routes through the shared
+// frontend on this cluster version.
+func sharedDeploymentEnabled(clusterVersion string) bool {
+	return slices.ContainsFunc(compatibilityMatrix, func(entry CompatibilityEntry) bool {
+		matched, err := lookupImageAndFeatures(entry.PluginType, clusterVersion)
+		return err == nil && matched.SharedDeployment
+	})
 }
 
 func lookupImageAndFeatures(pluginType uiv1alpha1.UIPluginType, clusterVersion string) (CompatibilityEntry, error) {

@@ -65,6 +65,9 @@ func IsVersionAheadOrEqual(currentVersion, version string) bool {
 }
 
 func pluginComponentReconcilers(plugin *uiv1alpha1.UIPlugin, pluginInfo UIPluginInfo, logger logr.Logger, apiReader client.Reader) []reconciler.Reconciler {
+	if pluginInfo.AreMonitoringFeatsDisabled {
+		return pluginBackendReconcilers(plugin, pluginInfo, logger, apiReader)
+	}
 	components := pluginFrontendReconcilers(plugin, pluginInfo, apiReader)
 	return append(components, pluginBackendReconcilers(plugin, pluginInfo, logger, apiReader)...)
 }
@@ -81,33 +84,10 @@ func pluginFrontendReconcilers(plugin *uiv1alpha1.UIPlugin, info UIPluginInfo, a
 	if info.ConfigMap != nil {
 		components = append(components, reconciler.NewUpdater(info.ConfigMap, plugin))
 	}
-	for _, object := range frontendRBACObjects(plugin, info) {
+	for _, object := range contributorRBACObjects(sharedSignal{Plugin: plugin, Info: &info}) {
 		components = append(components, reconciler.NewUpdater(object, plugin))
 	}
 	return components
-}
-
-// frontendRBACObjects lists the RBAC bound to the frontend service account.
-func frontendRBACObjects(plugin *uiv1alpha1.UIPlugin, info UIPluginInfo) []client.Object {
-	objects := make([]client.Object, 0, 2+len(info.ClusterRoles)+len(info.ClusterRoleBindings))
-	if info.Role != nil {
-		objects = append(objects, info.Role)
-	}
-	if info.RoleBinding != nil {
-		objects = append(objects, info.RoleBinding)
-	}
-	for _, role := range info.ClusterRoles {
-		// Tenant roles are independent of the frontend service account.
-		if role != nil && plugin.Spec.Type != uiv1alpha1.TypeLogging {
-			objects = append(objects, role)
-		}
-	}
-	for _, binding := range info.ClusterRoleBindings {
-		if binding != nil {
-			objects = append(objects, binding)
-		}
-	}
-	return objects
 }
 
 func newClusterRoleBinding(namespace string, serviceAccountName string, roleName string, name string) *rbacv1.ClusterRoleBinding {
@@ -225,7 +205,8 @@ func newDeployment(info UIPluginInfo, namespace string, config *uiv1alpha1.Deplo
 			VolumeSource: corev1.VolumeSource{
 				ConfigMap: &corev1.ConfigMapVolumeSource{
 					LocalObjectReference: corev1.LocalObjectReference{
-						Name: info.Name,
+						// The shared monitoring ConfigMap is not named after its Deployment.
+						Name: info.ConfigMap.Name,
 					},
 				},
 			},
