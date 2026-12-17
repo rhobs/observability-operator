@@ -1,0 +1,64 @@
+# Tasks
+
+Sections follow the order in which the change lands. Checked tasks are implemented
+and verified as described; unchecked tasks remain before this change can be
+archived.
+
+## 1. Monitoring plugin fixes
+
+- [ ] 1.1 Emit the `overview` feature flag the merged plugin knows instead of `mcp-overview`, and verify the Monitoring plugin info test (`monitoring.go`)
+- [ ] 1.2 Render the global Prometheus datasource as a cluster-scoped `PersesGlobalDatasource` (`prometheus-global-datasource.go`)
+
+## 2. Shared ownership primitives
+
+- [ ] 2.1 Implement the guarded shared policy updater, shared owned updater and owned deleter, sharing one name reservation, and verify tests cover legacy conversion, exact owner replacement, UID/resource-version guards, spoofed ownership, races and admission changes (`pkg/reconciler`)
+
+## 3. Frontend and backend split
+
+- [ ] 3.1 Separate per-CR frontend and backend reconcilers without changing legacy behavior, and verify the existing UIPlugin tests pass unchanged (`components.go`, `backend_components.go`, `network_policy.go`)
+
+## 4. Shared frontend model
+
+- [ ] 4.1 Implement deterministic placement merging with conflict attribution and verify table-driven tests cover all 16 presence combinations, toleration deduplication, order independence and no input aliasing (`shared_placement.go`)
+- [ ] 4.2 Implement the pure shared-state renderer over resolved contributors and verify tests cover the nil-state/errors distinction, duplicate contributors, adding/removing contributors and merged Deployment/Service input (`shared_state.go`)
+- [ ] 4.3 Merge features, `config.yaml` sections, proxies and frontend RBAC targeting `monitoring-sa`, and verify tests cover flag unions, `backend`/`loki` retargeting, external backend preservation, tenant-role exclusion, the TroubleshootingPanel-only `korrel8r` proxy and conflicting aliases/TLS (`shared_state.go`)
+- [ ] 4.4 Treat a CR with every optional Monitoring section absent or invalid as inactive, while a configured-but-disabled section stays a valid base-feature contributor, and verify both cases in tests (`shared_state_test.go`, `shared_plan_test.go`)
+- [ ] 4.5 Omit the `config.yaml` section of an unconfigured signal, so images without the per-signal timeout schema still parse the file, and verify features stay enabled (`TestRenderSharedStateOmitsUnconfiguredSections`)
+- [ ] 4.6 Add explicit `SharedDeployment` matrix gating with every signal off, and verify an all-off matrix selects no shared action (`compatibility_matrix.go`)
+- [ ] 4.7 Implement list-all planning and shared status calculation, and verify tests cover deleting/absent/invalid contributors, mixed plans, placement scoping, status idempotence and preserved conditions (`shared_plan.go`, `shared_status.go`)
+
+## 5. Shared reconciliation
+
+- [ ] 5.1 Gate ConsolePlugin publication and obsolete per-type frontend retirement on a current Available Deployment, and verify tests cover pending/available rollout, renamed CR cutover, registration migration, guarded deletion and backend preservation (`shared_reconcile.go`, `shared_cleanup.go`)
+- [ ] 5.2 Implement disabled/last-contributor teardown with an uncached re-list, preflight ownership checks, deregistration before deletion and a legacy-Monitoring block, and verify tests cover re-enable races, stale empty plans, interrupted deletes and concurrent console edits (`shared_teardown.go`)
+- [ ] 5.3 Mark copied frontend RBAC and retire it only after a full rollout, and verify tests cover all four RBAC kinds, desired/unmarked/other-namespace preservation, changed contributor snapshots and changed candidate metadata (`shared_rbac.go`)
+- [ ] 5.4 Reconcile one shared Korrel8r instance owned by the TroubleshootingPanel contributor and removed without it, and verify tests cover its sole ownership, removal after the panel leaves (including a stale co-owner), Logging-only non-creation, legacy-routed and legacy-controlled instances and the shared service account (`shared_korrel8r.go`)
+- [ ] 5.5 Add isolated API-server tests for native SSA, immutable selector takeover, Service cluster-IP preservation, exact owner replacement, availability-gated registration and Perses enable/disable, and verify they pass with `COO_ENVTEST=1` (`shared_envtest_test.go`)
+
+## 6. Controller routing
+
+- [ ] 6.1 Wire shared reconciliation ahead of the requested CR's not-found/deletion returns, run legacy and shared paths independently, declare the ClusterRole/ClusterRoleBinding write verbs, and verify fake-client controller tests for mixed paths, missing requests and failure isolation (`controller.go`, `shared_controller.go`)
+- [ ] 6.2 Cover the COO 1.6 → shared upgrade in unit tests against objects transcribed from `upstream/release-1.6`, for each signal alone, a custom-named Monitoring CR and all four together, and verify the legacy frontends serve until the shared rollout is available, are then deleted or adopted in place, RBAC is rebound to `monitoring-sa`, Korrel8r is taken over by the TroubleshootingPanel and the Logging tenant roles stay with their CR (`TestRelease16UpgradeCutover`). The project has no upgrade E2E harness
+
+## 7. Enablement
+
+- [ ] 7.1 Enable Monitoring, Logging, DistributedTracing and TroubleshootingPanel in the compatibility matrix, and verify matrix tests pin every GA signal to the shared path and the merged image (`compatibility_matrix_test.go`)
+- [ ] 7.2 Temporarily pin the consolidated `ui-monitoring` build that serves all four signals, by digest (`cmd/operator/main.go`)
+- [ ] 7.3 Add E2E coverage for fresh install, cutover registrations, deletion of signals in two orders and last-contributor teardown, and verify it compiles (`test/e2e/uiplugin_shared_test.go`)
+
+## 8. Validation and release
+
+- [ ] 8.1 Execute the pre-flight and install steps of `docs/design/single-monitoring-plugin-validation-runbook.md` on a throwaway OpenShift cluster, and verify no shared object or console registration appears before a `UIPlugin` CR exists
+- [ ] 8.2 Validate fresh install and in-place cutover of all four signals, including immutable selectors, Service allocation, exact ownership, GC and legacy finalizer removal, and verify runbook scenarios 2.1 and 2.2
+- [ ] 8.3 Validate disabled/last-contributor teardown, placement-conflict retention and interrupted cutover, and verify runbook scenarios 2.3, 2.4 and 2.5
+- [ ] 8.4 Validate Perses against its real CRD/admission/operator and marked RBAC retirement, and verify runbook scenarios 2.6 and 2.7
+- [ ] 8.5 Validate manual rollback and the post-run console diff, and verify runbook scenarios 2.8 and 3 leave only Console metadata drift
+- [ ] 8.6 Validate an OLM upgrade from COO 1.6 without configuration loss with runbook scenario 2.2
+- [ ] 8.7 Run the UIPlugin E2E suite on the project's OpenShift E2E environment and record the result
+- [ ] 8.8 Replace the temporary `ui-monitoring` pin with an official release that serves all four signals and the per-signal timeout schema, and validate each signal's configured timeout, explicit `0s` versus omission, and that omitting the top-level timeout disables the shared server timeout
+- [ ] 8.9 Resolve the OpenShift 5.x CMO coexistence question and record the answer in `design.md`
+
+## Workflow follow-up
+
+- Archive the change after it is merged, real-cluster validation is recorded, and the remaining validation tasks are complete or explicitly deferred.
+- Verify the archived `uiplugin-shared-deployment` capability spec is present under `openspec/specs/`.
