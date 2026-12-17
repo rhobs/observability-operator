@@ -42,9 +42,9 @@ archived.
 
 ## 7. Enablement
 
-- [ ] 7.1 Enable Monitoring, Logging, DistributedTracing and TroubleshootingPanel in the compatibility matrix, and verify matrix tests pin every GA signal to the shared path and the merged image (`compatibility_matrix_test.go`)
-- [ ] 7.2 Temporarily pin the consolidated `ui-monitoring` build that serves all four signals, by digest (`cmd/operator/main.go`)
-- [ ] 7.3 Add E2E coverage for fresh install, cutover registrations, deletion of signals in two orders and last-contributor teardown, and verify it compiles (`test/e2e/uiplugin_shared_test.go`)
+- [x] 7.1 Enable Monitoring, Logging, DistributedTracing and TroubleshootingPanel in the compatibility matrix, and verify matrix tests pin every GA signal to the shared path and the merged image (`compatibility_matrix_test.go`)
+- [x] 7.2 Temporarily pin the consolidated `ui-monitoring` build that serves all four signals, by digest, in the operator defaults and the ART bundle (`cmd/operator/main.go`, `hack/render-art-bundle.py`, `bundle-art/`)
+- [x] 7.3 Add E2E coverage for fresh install, cutover registrations, deletion of signals in two orders and last-contributor teardown, and verify it compiles (`test/e2e/uiplugin_shared_test.go`)
 
 ## 8. Validation and release
 

@@ -44,6 +44,7 @@ var compatibilityMatrix = []CompatibilityEntry{
 		MinClusterVersion: "v4.22",
 		MaxClusterVersion: "",
 		ImageKey:          "ui-troubleshooting-panel",
+		SharedDeployment:  true,
 		SupportLevel:      GeneralAvailability,
 		Features:          []string{},
 	},
@@ -52,6 +53,7 @@ var compatibilityMatrix = []CompatibilityEntry{
 		MinClusterVersion: "v4.22",
 		MaxClusterVersion: "",
 		ImageKey:          "ui-distributed-tracing",
+		SharedDeployment:  true,
 		SupportLevel:      GeneralAvailability,
 		Features:          []string{},
 	},
@@ -60,6 +62,7 @@ var compatibilityMatrix = []CompatibilityEntry{
 		MinClusterVersion: "v4.22",
 		MaxClusterVersion: "",
 		ImageKey:          "ui-logging",
+		SharedDeployment:  true,
 		SupportLevel:      GeneralAvailability,
 		Features:          []string{},
 	},
@@ -68,6 +71,7 @@ var compatibilityMatrix = []CompatibilityEntry{
 		MinClusterVersion: "v4.22",
 		MaxClusterVersion: "",
 		ImageKey:          "ui-monitoring",
+		SharedDeployment:  true,
 		SupportLevel:      GeneralAvailability,
 		// feature flags for monitoring are dynamically injected
 		// based on the cluster version and and UIPlugin CR configurations

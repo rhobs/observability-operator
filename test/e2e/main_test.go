@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	configv1 "github.com/openshift/api/config/v1"
+	osv1 "github.com/openshift/api/console/v1"
+	operatorv1 "github.com/openshift/api/operator/v1"
 	olmv1alpha1 "github.com/operator-framework/api/pkg/operators/v1alpha1"
 	"go.uber.org/zap/zapcore"
 	v1 "k8s.io/api/core/v1"
@@ -108,6 +110,13 @@ func setupFramework() error {
 	err = configv1.Install(scheme)
 	if err != nil {
 		return fmt.Errorf("failed to register configv1 to scheme %w", err)
+	}
+	// Console registrations and ConsolePlugins are asserted by the UIPlugin tests.
+	if err := operatorv1.Install(scheme); err != nil {
+		return fmt.Errorf("failed to register operatorv1 to scheme %w", err)
+	}
+	if err := osv1.Install(scheme); err != nil {
+		return fmt.Errorf("failed to register consolev1 to scheme %w", err)
 	}
 	k8sClient, err := client.New(cfg, client.Options{
 		Scheme: scheme,

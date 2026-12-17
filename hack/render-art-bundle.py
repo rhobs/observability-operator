@@ -53,7 +53,7 @@ PERSES = "quay.io/openshift-observability-ui/perses:v0.55.1"
 UI_TRACING = "quay.io/openshift-observability-ui/distributed-tracing-console-plugin:v1.2.0"
 UI_LOGGING = "quay.io/openshift-observability-ui/logging-view-plugin:v6.3.0"
 UI_TROUBLESHOOTING = "quay.io/openshift-observability-ui/troubleshooting-panel-console-plugin:v1.1.0"
-UI_MONITORING = "quay.io/openshift-observability-ui/monitoring-console-plugin:v1.1.0"
+UI_MONITORING = "quay.io/rh-ee-dchromik/monitoring-console-plugin:OU-1598-single-monitoring-plugin@sha256:2a268ffb521c82e216d536589417c2574e23e7d8ace5c98d35c1e341d21af26b"
 KORREL8R = "quay.io/korrel8r/korrel8r:0.13.8"
 HEALTH_ANALYZER = "quay.io/openshiftanalytics/cluster-health-analyzer:v1.2.0"
 

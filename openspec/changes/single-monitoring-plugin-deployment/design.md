@@ -287,8 +287,8 @@ troubleshootingPanel:
 - **One image serves every signal** → The configured `ui-monitoring` image must
   ship the logging, tracing and troubleshooting features; a configured tracing or
   troubleshooting timeout additionally needs the per-signal timeout schema. No
-  official release serves all four signals yet, so `cmd/operator/main.go`
-  temporarily pins a digest of the consolidated build used for cluster
+  official release serves all four signals yet, so the operator defaults and the
+  ART bundle temporarily pin a digest of the consolidated build used for cluster
   validation, which lacks the timeout schema. Replace it with an official release
   that has the schema before shipping.
 - **Runtime mismatches surface only on a cluster** → A flag the merged plugin does
