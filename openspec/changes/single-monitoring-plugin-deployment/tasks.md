@@ -15,7 +15,7 @@ archived.
 
 ## 3. Frontend and backend split
 
-- [ ] 3.1 Separate per-CR frontend and backend reconcilers without changing legacy behavior, and verify the existing UIPlugin tests pass unchanged (`components.go`, `backend_components.go`, `network_policy.go`)
+- [x] 3.1 Separate per-CR frontend and backend reconcilers without changing legacy behavior, and verify the existing UIPlugin tests pass unchanged (`components.go`, `backend_components.go`, `network_policy.go`)
 
 ## 4. Shared frontend model
 
