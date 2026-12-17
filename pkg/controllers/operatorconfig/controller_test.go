@@ -260,6 +260,20 @@ func TestReconcileRejectsInvalidValues(t *testing.T) {
 		require.Len(t, recorded, 1)
 	})
 
+	t.Run("a valid value isn't applied on its own when there is nothing to keep", func(t *testing.T) {
+		c := newTestClient(adminConfigMap(map[string]string{
+			ResourceNamespacesKey:         "ns-a",
+			WorkloadResourceNamespacesKey: "NS_B",
+		}))
+
+		rendered, recorded := reconcileWithEvents(t, c)
+		require.NotNil(t, rendered)
+		// Half of a rejected configuration would scope prometheus-operator in
+		// a way the admin never asked for.
+		require.Equal(t, map[string]string{ResourceNamespacesKey: "", WorkloadResourceNamespacesKey: ""}, rendered.Data)
+		require.Len(t, recorded, 1)
+	})
+
 	t.Run("fixing the configmap resumes reconciliation", func(t *testing.T) {
 		ctx := context.Background()
 		admin := adminConfigMap(invalid)

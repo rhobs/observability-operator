@@ -77,8 +77,9 @@ func normalizeNamespaceList(value string) (string, error) {
 // rendered with an empty value, which prometheus-operator interprets as "all
 // namespaces", matching the behaviour of an unset flag.
 //
-// It returns an error when any value fails validation, in which case the
-// returned ConfigMap holds empty values for every key.
+// It returns an error when any value fails validation. A single invalid value
+// rejects the whole admin ConfigMap, so the returned ConfigMap then holds
+// empty values for every key rather than a half-applied configuration.
 func newEnvVarsConfigMap(namespace string, admin map[string]string) (*corev1.ConfigMap, error) {
 	data := make(map[string]string, len(envVarKeys))
 	var errs []error
@@ -86,11 +87,19 @@ func newEnvVarsConfigMap(namespace string, admin map[string]string) (*corev1.Con
 		namespaces, err := normalizeNamespaceList(admin[key])
 		if err != nil {
 			errs = append(errs, fmt.Errorf("invalid %s value: %w", key, err))
+			continue
 		}
 		data[key] = namespaces
 	}
 
-	return newConfigMap(namespace, data), errors.Join(errs...)
+	if len(errs) > 0 {
+		for _, key := range envVarKeys {
+			data[key] = ""
+		}
+		return newConfigMap(namespace, data), errors.Join(errs...)
+	}
+
+	return newConfigMap(namespace, data), nil
 }
 
 func newConfigMap(namespace string, data map[string]string) *corev1.ConfigMap {
