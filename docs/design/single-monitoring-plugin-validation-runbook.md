@@ -14,10 +14,12 @@ Every step below writes cluster-scoped state. In particular:
 - `consoles.operator.openshift.io/cluster` `spec.plugins` is global: registering or
   deregistering a plugin changes what every user's console loads.
 - A Monitoring `UIPlugin` CR with `clusterHealthAnalyzer.enabled` or
-  `incidents.enabled` adds a Role and RoleBinding named
-  `monitoring-alertmanager-view` / `alertmanager-view-rolebinding` **inside
-  `openshift-monitoring`**, plus cluster-scoped bindings (`cluster-monitoring-view`,
-  `system:auth-delegator`) for the frontend service account.
+  `incidents.enabled`, and a TroubleshootingPanel CR, add RoleBindings
+  (`alertmanager-view-rolebinding`, `monitoring-alertmanager-view-rolebinding`)
+  **inside `openshift-monitoring`** to CMO's Role `monitoring-alertmanager-view`,
+  plus cluster-scoped bindings (`cluster-monitoring-view`,
+  `system:auth-delegator`) for the frontend service account. COO never writes the
+  Role itself.
 - Installing COO adds the `observability.openshift.io` and `monitoring.rhobs` CRDs
   and an operator Deployment in its own namespace.
 
@@ -29,9 +31,10 @@ installation). If a cluster is needed for unrelated work, use it first.
 CMO ships the merged plugin as `monitoring-plugin` in `openshift-monitoring`. COO
 registers `monitoring-console-plugin` (see `getBasePluginInfo` and
 `pluginTypeToConsoleName`). They are different ConsolePlugins, so COO never
-deregisters or retargets CMO's. Validate that this holds, but do not expect COO to
-replace CMO's plugin. Expect **two** monitoring-related entries in
-`console.spec.plugins` while a COO Monitoring UIPlugin exists.
+deregisters or retargets CMO's, and the two coexist by design. Expect **two**
+monitoring-related entries in `console.spec.plugins` while any COO UIPlugin
+exists. The two share the console Redux scope `mp`; see the coexistence risk in
+`design.md`.
 
 ## 0. Pre-flight snapshot
 
@@ -270,9 +273,9 @@ oc get deploy monitoring -n "$NS" -o jsonpath='{.spec.template.spec.containers[0
   while a Logging CR keeps the shared frontend.
 - Garbage collection timing: the tests use fake clients and envtest, neither of
   which runs a GC controller. Verify owner-less shared objects actually disappear.
-- OpenShift 5.x coexistence with CMO's `monitoring-plugin`: confirm whether COO's
-  Monitoring UIPlugin should even be installed on such a cluster, or whether the
-  shared path is meant for 4.22-style clusters only.
+- Console rendering with both monitoring plugins loaded, in particular the
+  virtualization perspective, where both declare `observe-virt-perspective`.
+  Needs a browser and a cluster with OpenShift Virtualization.
 
 ## 6. Reconciliation checklist (throwaway cluster)
 
@@ -477,5 +480,98 @@ pre-installed, no COO CRDs. Images used:
   v1.1.0-line images is present but `release-coo-ocp-4.22` ships Monitoring +
   Logging only; Tracing and TroubleshootingPanel required an image built from
   a post-`main` tree (the consolidated image used here contains them).
-- OpenShift 5.x CMO coexistence question from §4 remains open. (The Logging
-  Korrel8r/Loki permission question was resolved by design on 2026-12-17.)
+- OpenShift 5.x CMO coexistence was resolved on 2026-12-17 (§8): both plugins
+  stay installed. (The Logging Korrel8r/Loki permission question was resolved by
+  design the same day.)
+
+## 8. Validation session 2026-12-17 (OCP 5.0.6, throwaway cluster)
+
+Cluster had OCP 5.0.6 with CMO `monitoring-plugin` and
+`networking-console-plugin`. A previous branch install (`1.6.0-ou1598.2`) was
+removed first (UIPlugins deleted, `operator-sdk cleanup`, namespace deleted), and
+the pre-flight snapshot was taken on the clean cluster. Images:
+
+- Operator and bundle from this branch as `1.7.0-ou1598.3`
+  (`quay.io/rh-ee-dchromik/observability-operator[-bundle]`), installed with
+  `operator-sdk run bundle` into `operators`; the community bundle lacks
+  `--openshift.enabled=true`, so the CSV was patched as in `test/run-e2e-ocp.sh`.
+- For the upgrade, COO 1.6.0 built from `upstream/release-1.6` (`157fd241`); no
+  1.6 bundle is published upstream. Both bundles were rebuilt with
+  `--openshift.enabled=true` in the CSV, as the ART bundle has it, so the upgrade
+  never ran an operator without the UIPlugin controller.
+- `ui-monitoring` = the pinned consolidated build (§4).
+
+### 8.1 Verified working
+
+- **Install (6.1):** CSV Succeeded; no shared object, no
+  `monitoring-console-plugin`, Console `spec` identical to the snapshot.
+- **Fresh install (2.1):** shared Deployment/Service/SA/ConfigMap and
+  `monitoring-network-policy` (9443/9444/9445) created with non-controller owner
+  references; the Deployment was Available at 14:15:01 and the ConsolePlugin was
+  created at 14:15:03, then registered. Conditions `Available=True`,
+  `Reconciled=True`; Perses CR, dashboards and namespaced and global datasources
+  owned by the CR and accepted by the Perses operator.
+- **All four signals:** adding Logging, Tracing and TroubleshootingPanel kept the
+  Deployment UID, selector, Service ClusterIP and ConsolePlugin UID; every shared
+  object carried exactly the four CRs as owners; no per-type Deployment or
+  ConsolePlugin appeared; registration stayed throughout. `-features` listed all
+  five features, `/config` returned only the configured `logging` section,
+  Korrel8r was owned by the TroubleshootingPanel alone and ran as `monitoring-sa`,
+  and the rebound RBAC was bound to `monitoring-sa` and marked.
+- **Placement conflict (2.4):** conflicting `kubernetes.io/os` selectors left the
+  Deployment at its generation; both disputing CRs reported `Degraded=True`
+  naming the key, the other two stayed healthy; removing the conflict
+  reconverged.
+- **Interrupted rollout (2.5):** deleting the shared Deployment by hand kept the
+  registration and recreated it; deleting the operator pod mid-rollout converged
+  to the same end state.
+- **Marked RBAC (2.7):** after deleting the tracing CR, its ClusterRole and
+  binding stayed while the old ReplicaSet pod remained and were removed once the
+  rollout had no old replicas.
+- **Perses (2.6):** disabling Perses removed the global datasource, the Perses CR
+  and its dashboards, and left same-named namespaced `PersesDatasource` objects in
+  `operators` and another namespace alone; re-enabling restored them.
+- **Disable and teardown (2.3):** clearing `spec.monitoring` while other signals
+  remained withdrew only Monitoring (owners, `overview`/`perses-dashboards`,
+  Perses, health analyzer and its RoleBinding) with `Available=False`
+  (`UIPluginDisabled`); deleting Logging and TroubleshootingPanel removed Korrel8r
+  and every per-signal binding; disabling the last contributor deregistered the
+  plugin (Console updated 14:33:40) and removed the frontend; re-enabling
+  restored a full rollout; deleting the CR left no frontend or backend object.
+- **Rollback (2.8, 3):** after `operator-sdk cleanup` and namespace deletion, the
+  Console differed from the snapshot only in `generation`, `resourceVersion`,
+  `lastGeneration` and `observedGeneration`; ConsolePlugins, cluster RBAC and
+  `openshift-monitoring` RBAC matched the snapshot; no COO CRD remained.
+- **Upgrade from 1.6 (2.2):** with per-CR frontends for all four signals running
+  on 1.6.0, `operator-sdk run bundle-upgrade` to the branch bundle kept the
+  `monitoring` Deployment, Service, `monitoring-sa`, `monitoring-console-plugin`
+  and Korrel8r UIDs (now shared, no controller owner); the per-type
+  registrations left the Console only after the shared Deployment served the new
+  image, `monitoring-console-plugin` stayed registered throughout, and the
+  per-type Deployments, Services, ConfigMaps and service accounts were deleted;
+  the Logging `timeout: 30s` and Perses settings carried over.
+- **Legacy finalizer:** a `uiplugin.observability.openshift.io/finalizer` added to
+  a shared CR was removed, and deleting the CR completed within seconds.
+- **Coexistence:** CMO's `monitoring-plugin` stayed registered and unmodified in
+  every step (same `resourceVersion` as the snapshot); the two live manifests
+  share no route, navigation item ID or console name.
+- **E2E:** `go test ./test/e2e/ -run '^TestUIPlugin$' -args
+  -operatorInstallNS=operators` passed (cluster health analyzer, troubleshooting
+  panel, both shared-frontend deletion orders), as did
+  `TestUIPluginUninstallCleanup`. The operator namespace needs
+  `openshift.io/cluster-monitoring=true`, as `test/run-e2e-ocp.sh` sets it, or
+  the health-analyzer incident metric is never scraped.
+
+### 8.2 Findings
+
+- Every operator stop deregisters the shared plugin for a few seconds
+  (shutdown-cleanup runnable from #1084); see `design.md` risks.
+- The same runnable fails on a real OLM uninstall: OLM removes the operator's
+  RBAC together with the CSV, so the cleanup logs `failed to list UIPlugins
+  during shutdown cleanup` (forbidden) and `monitoring-console-plugin` stays in
+  `console.spec.plugins` after the CR and its ConsolePlugin are gone.
+  `TestUIPluginUninstallCleanup` passes because it checks only the cascade
+  deletion. Not specific to this change; see `design.md` risks.
+- Transient `Reconciler error` logs when contributors change together, converging
+  on the next reconcile; see `design.md` risks.
+- CMO's and COO's plugin share the Redux scope `mp`; see `design.md` risks.

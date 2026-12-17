@@ -296,9 +296,35 @@ troubleshootingPanel:
   disables a feature without any error. Repeat the runbook's cluster session for
   every `ui-monitoring` image bump.
 - **Fresh installs log transient apply conflicts** → The first one or two
-  reconciles of a clean install can log `updater failed to apply` for
-  `monitoring-sa` and `monitoring` while the names are reserved; the next
-  reconcile converges. Not user-visible.
+  reconciles of a clean install, and of contributors added together, can log
+  `updater failed to apply` (`the object has been modified`) or `shared RBAC
+  retirement requires the current contributor snapshot` while names are reserved
+  or contributor versions move; the next reconcile converges. Not user-visible.
+- **Operator restarts briefly deregister the shared plugin** → The
+  shutdown-cleanup runnable in `pkg/operator/operator.go` (from #1084, not part of
+  this change) removes every UIPlugin console name from the Console on any
+  operator stop, so a restart or upgrade drops `monitoring-console-plugin` for the
+  few seconds until the new pod re-registers it. That contradicts "deregistered
+  only when the last effective contributor is gone"; the legacy path has the same
+  behavior for every per-type plugin. On a real OLM uninstall it does not even
+  work: OLM removes the operator's RBAC with the CSV, the cleanup's list is
+  forbidden, and the registration outlives the plugin. Changing it means deciding
+  how operator uninstall cleans up the Console instead.
+- **The cluster monitoring plugin and COO's plugin share frontend state** → On
+  OpenShift 5.x, CMO runs the same merged plugin as `monitoring-plugin`
+  (`openshift-monitoring`) with `alerting,legacy-dashboards,targets,metrics`;
+  COO runs it as `monitoring-console-plugin` with the UIPlugin features. Both stay
+  installed and are not going to be merged. They are separate ConsolePlugins with
+  disjoint features, routes and navigation IDs, but both register the
+  `console.redux-reducer` scope `mp`, and the console keeps only one reducer per
+  scope (`pluginReducers[scope] = reducer`). The two plugins then share one
+  `plugins.mp` state, which holds only while their images agree on its shape;
+  CMO's plugin follows the payload, COO's follows `ui-monitoring`. Both also
+  declare the `observe-virt-perspective` navigation section, which the console
+  does not deduplicate, so the virtualization perspective may show it twice
+  (not observed: needs a cluster with OpenShift Virtualization). With all four
+  signals shared, a cluster with only a Logging, tracing or troubleshooting
+  `UIPlugin` now loads this code too.
 - **Overlapping ownership helpers** → `pkg/reconciler` keeps the label-guarded
   `NewSharedUpdater` (shared logging capability resources) next to the
   owner-identity `NewSharedOwnedUpdater` (shared console frontend), and three
@@ -318,7 +344,7 @@ troubleshootingPanel:
    aliases) and the per-signal timeout schema with an image containing the
    monitoring-plugin change.
 4. Run the shared-frontend E2E scenarios (`test/e2e/uiplugin_shared_test.go`) on
-   the OpenShift E2E environment.
+   an OpenShift cluster.
 5. Rollback is manual: delete all `UIPlugin` CRs so teardown runs, remove COO, and
    reinstall the previous version, which recreates per-type resources from CRs.
    Any leftover shared or marked object indicates a teardown defect.
@@ -332,8 +358,7 @@ troubleshootingPanel:
   should the CEL rule be relaxed?
 - Should same-type duplicate CRs be rejected by admission (CEL) instead of
   degrading every contributor at render time?
-- On OpenShift 5.x, CMO already ships `monitoring-plugin`; confirm whether COO's
-  Monitoring `UIPlugin` is expected on those clusters or only on 4.22-style
-  versions.
+- Should the merged plugin give COO's deployment its own Redux scope (or match the
+  CMO plugin version) so the two plugins stop sharing `plugins.mp` state?
 - Which COO release and image first carries the per-signal timeout schema? This is
   a release decision, not a design one.

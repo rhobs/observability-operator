@@ -48,15 +48,15 @@ archived.
 
 ## 8. Validation and release
 
-- [ ] 8.1 Execute the pre-flight and install steps of `docs/design/single-monitoring-plugin-validation-runbook.md` on a throwaway OpenShift cluster, and verify no shared object or console registration appears before a `UIPlugin` CR exists
-- [ ] 8.2 Validate fresh install and in-place cutover of all four signals, including immutable selectors, Service allocation, exact ownership, GC and legacy finalizer removal, and verify runbook scenarios 2.1 and 2.2
-- [ ] 8.3 Validate disabled/last-contributor teardown, placement-conflict retention and interrupted cutover, and verify runbook scenarios 2.3, 2.4 and 2.5
-- [ ] 8.4 Validate Perses against its real CRD/admission/operator and marked RBAC retirement, and verify runbook scenarios 2.6 and 2.7
-- [ ] 8.5 Validate manual rollback and the post-run console diff, and verify runbook scenarios 2.8 and 3 leave only Console metadata drift
-- [ ] 8.6 Validate an OLM upgrade from COO 1.6 without configuration loss with runbook scenario 2.2
-- [ ] 8.7 Run the UIPlugin E2E suite on the project's OpenShift E2E environment and record the result
+- [x] 8.1 Execute the pre-flight and install steps of `docs/design/single-monitoring-plugin-validation-runbook.md` on a throwaway OpenShift cluster, and verify no shared object or console registration appears before a `UIPlugin` CR exists (runbook §8)
+- [x] 8.2 Validate fresh install and in-place cutover of all four signals, including immutable selectors, Service allocation, exact ownership, GC and legacy finalizer removal, and verify runbook scenarios 2.1 and 2.2 (runbook §8)
+- [x] 8.3 Validate disabled/last-contributor teardown, placement-conflict retention and interrupted cutover, and verify runbook scenarios 2.3, 2.4 and 2.5 (runbook §8)
+- [x] 8.4 Validate Perses against its real CRD/admission/operator and marked RBAC retirement, and verify runbook scenarios 2.6 and 2.7 (runbook §8)
+- [x] 8.5 Validate manual rollback and the post-run console diff, and verify runbook scenarios 2.8 and 3 leave only Console metadata drift (runbook §8)
+- [x] 8.6 Validate an OLM upgrade from COO 1.6 without configuration loss with runbook scenario 2.2 (runbook §8; 1.6.0 built from `release-1.6`, since no 1.6 bundle is published)
+- [x] 8.7 Run the UIPlugin E2E suite on an OpenShift cluster and record the result (runbook §8: `TestUIPlugin` and `TestUIPluginUninstallCleanup` pass on OCP 5.0.6)
 - [ ] 8.8 Replace the temporary `ui-monitoring` pin with an official release that serves all four signals and the per-signal timeout schema, and validate each signal's configured timeout, explicit `0s` versus omission, and that omitting the top-level timeout disables the shared server timeout
-- [ ] 8.9 Resolve the OpenShift 5.x CMO coexistence question and record the answer in `design.md`
+- [x] 8.9 Resolve the OpenShift 5.x CMO coexistence question and record the answer in `design.md` (both plugins stay installed; shared Redux scope recorded as a risk)
 
 ## Workflow follow-up
 
