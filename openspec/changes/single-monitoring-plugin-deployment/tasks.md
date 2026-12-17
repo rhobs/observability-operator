@@ -6,8 +6,8 @@ archived.
 
 ## 1. Monitoring plugin fixes
 
-- [ ] 1.1 Emit the `overview` feature flag the merged plugin knows instead of `mcp-overview`, and verify the Monitoring plugin info test (`monitoring.go`)
-- [ ] 1.2 Render the global Prometheus datasource as a cluster-scoped `PersesGlobalDatasource` (`prometheus-global-datasource.go`)
+- [x] 1.1 Emit the `overview` feature flag the merged plugin knows instead of `mcp-overview`, and verify the Monitoring plugin info test (`monitoring.go`)
+- [x] 1.2 Render the global Prometheus datasource as a cluster-scoped `PersesGlobalDatasource` (`prometheus-global-datasource.go`)
 
 ## 2. Shared ownership primitives
 

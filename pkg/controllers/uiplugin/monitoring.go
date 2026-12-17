@@ -145,7 +145,7 @@ func createMonitoringPluginInfo(plugin *uiv1alpha1.UIPlugin, namespace, name, im
 		return pluginInfo, fmt.Errorf("all uiplugin monitoring configurations are invalid or not supported in this cluster version")
 	}
 
-	features = append(features, "mcp-overview")
+	features = append(features, "overview")
 
 	//  Add proxies and feature flags
 	if isAcmEnabled {
