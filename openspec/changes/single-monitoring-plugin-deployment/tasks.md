@@ -37,8 +37,8 @@ archived.
 
 ## 6. Controller routing
 
-- [ ] 6.1 Wire shared reconciliation ahead of the requested CR's not-found/deletion returns, run legacy and shared paths independently, declare the ClusterRole/ClusterRoleBinding write verbs, and verify fake-client controller tests for mixed paths, missing requests and failure isolation (`controller.go`, `shared_controller.go`)
-- [ ] 6.2 Cover the COO 1.6 → shared upgrade in unit tests against objects transcribed from `upstream/release-1.6`, for each signal alone, a custom-named Monitoring CR and all four together, and verify the legacy frontends serve until the shared rollout is available, are then deleted or adopted in place, RBAC is rebound to `monitoring-sa`, Korrel8r is taken over by the TroubleshootingPanel and the Logging tenant roles stay with their CR (`TestRelease16UpgradeCutover`). The project has no upgrade E2E harness
+- [x] 6.1 Wire shared reconciliation ahead of the requested CR's not-found/deletion returns, run legacy and shared paths independently, declare the ClusterRole/ClusterRoleBinding write verbs, and verify fake-client controller tests for mixed paths, missing requests and failure isolation (`controller.go`, `shared_controller.go`)
+- [x] 6.2 Cover the COO 1.6 → shared upgrade in unit tests against objects transcribed from `upstream/release-1.6`, for each signal alone, a custom-named Monitoring CR and all four together, and verify the legacy frontends serve until the shared rollout is available, are then deleted or adopted in place, RBAC is rebound to `monitoring-sa`, Korrel8r is taken over by the TroubleshootingPanel and the Logging tenant roles stay with their CR (`TestRelease16UpgradeCutover`). The project has no upgrade E2E harness
 
 ## 7. Enablement
 

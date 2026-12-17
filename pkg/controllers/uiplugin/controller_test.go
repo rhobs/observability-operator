@@ -28,7 +28,7 @@ func TestLegacyDisabledMonitoringReconciliation(t *testing.T) {
 		k8sClient: c, apiReader: c, scheme: c.scheme, logger: logr.Discard(), clusterVersion: "4.22.0",
 		pluginConf: UIPluginsConfiguration{ResourcesNamespace: "operator", Images: map[string]string{"ui-monitoring": "image"}},
 	}
-	_, err := rm.Reconcile(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(plugin)})
+	_, err := rm.reconcileRequestedUIPlugin(t.Context(), ctrl.Request{NamespacedName: client.ObjectKeyFromObject(plugin)}, false)
 	assert.ErrorContains(t, err, "all uiplugin monitoring configurations are invalid")
 	assert.Equal(t, len(c.applied), 0)
 	assert.Assert(t, len(c.deleted) > 0)
