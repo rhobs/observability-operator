@@ -5,6 +5,7 @@ resources:
 - observability-operator-service-account.yaml
 - observability-operator-cluster-role.yaml
 - observability-operator-cluster-role-binding.yaml
+- observability-operator-role.yaml
 - observability-operator-service.yaml
 
 images:

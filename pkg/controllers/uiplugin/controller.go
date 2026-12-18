@@ -9,6 +9,7 @@ import (
 	configv1 "github.com/openshift/api/config/v1"
 	osv1 "github.com/openshift/api/console/v1"
 	operatorv1 "github.com/openshift/api/operator/v1"
+	routev1 "github.com/openshift/api/route/v1"
 	persesv1alpha2 "github.com/rhobs/perses-operator/api/v1alpha2"
 	appsv1 "k8s.io/api/apps/v1"
 	v1 "k8s.io/api/core/v1"
@@ -146,6 +147,7 @@ func RegisterWithManager(mgr ctrl.Manager, opts Options) error {
 		For(&uiv1alpha1.UIPlugin{}).
 		Owns(&appsv1.Deployment{}, generationChanged).
 		Owns(&v1.Service{}, generationChanged).
+		Owns(&routev1.Route{}, generationChanged).
 		Owns(&v1.ServiceAccount{}, generationChanged).
 		Owns(&networkingv1.NetworkPolicy{}, resourceVersionChanged).
 		Owns(&rbacv1.Role{}, generationChanged).
