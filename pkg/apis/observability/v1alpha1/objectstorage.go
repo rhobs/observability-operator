@@ -26,6 +26,7 @@ type S3STSpec struct {
 	// +kubebuilder:validation:Required
 	RoleARN string `json:"roleARN"`
 	// Region is the region where the S3 bucket is located.
+	// Required by logging, optional for tracing.
 	// +kubebuilder:validation:Optional
 	Region string `json:"region,omitempty"`
 }
@@ -35,6 +36,7 @@ type S3CCOSpec struct {
 	// +kubebuilder:validation:Required
 	Bucket string `json:"bucket"`
 	// Region is the region where the S3 bucket is located.
+	// Required by logging, optional for tracing.
 	// +kubebuilder:validation:Optional
 	Region string `json:"region,omitempty"`
 }
@@ -64,6 +66,10 @@ type AzureWIFSpec struct {
 	// TenantID is the tenant ID of the Azure Active Directory.
 	// +kubebuilder:validation:Required
 	TenantID string `json:"tenantID"`
+	// SubscriptionID is the ID of the Azure subscription holding the workload
+	// identity. Required by logging, ignored by tracing.
+	// +kubebuilder:validation:Optional
+	SubscriptionID string `json:"subscriptionID,omitempty"`
 	// Audience is the optional audience for the Azure Workload Identity Federation.
 	// +kubebuilder:validation:Optional
 	Audience string `json:"audience,omitempty"` // Optional audience for the Azure WIF

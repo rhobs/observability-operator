@@ -20,6 +20,7 @@ declare NO_INSTALL=false
 declare NO_UNINSTALL=false
 declare SHOW_USAGE=false
 declare POSTPONE_RESTORATION=""
+declare RUN_REGEX=""
 
 cleanup() {
 	# skip cleanup if user requested help
@@ -30,7 +31,7 @@ cleanup() {
 }
 
 install_obo() {
-	header "Install Observability Operator"
+	header "Install Observability Operator in $OPERATORS_NS"
 
 	$NO_INSTALL && {
 		skip "installation of Observability Operator"
@@ -130,6 +131,11 @@ parse_args() {
 			POSTPONE_RESTORATION=$1
 			shift
 			;;
+		--run)
+			shift
+			RUN_REGEX=$1
+			shift
+			;;
 		*) return 1 ;; # show usage on everything else
 		esac
 	done
@@ -145,6 +151,7 @@ print_usage() {
 		  $scr
 		  $scr  --no-install
 		  $scr  --no-uninstall
+		  $scr  --run REGEX
 		  $scr  -h|--help
 
 		Options:
@@ -154,6 +161,8 @@ print_usage() {
 		  --postpone-restoration DURATION
 		                     delay operator Subscription restoration after uninstall
 		                     tests (e.g. 10m) to allow manual cluster inspection
+		  --run REGEX        regex to limit which tests are run. See go help testflag -run entry
+		                     for details
 	EOF_HELP
 
 	echo -e "$help"
@@ -173,6 +182,7 @@ main() {
 	local -i ret=0
 	local -a extra_args=()
 	[[ -n "$POSTPONE_RESTORATION" ]] && extra_args+=(--postpone-restoration "$POSTPONE_RESTORATION")
+	[[ -n "$RUN_REGEX" ]] && extra_args+=(--run "$RUN_REGEX")
 	# Increase test timeout when running on OpenShift because more tests are
 	# executed.
 	export TEST_TIMEOUT="${TEST_TIMEOUT:-30m}"
