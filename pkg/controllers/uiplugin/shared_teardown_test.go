@@ -47,13 +47,13 @@ func assertSharedRegistration(t *testing.T, rm resourceManager, registered bool)
 func withdrawMonitoring(t *testing.T, rm resourceManager, mode string) {
 	t.Helper()
 	plugin := &uiv1alpha1.UIPlugin{}
-	assert.NilError(t, rm.k8sClient.Get(t.Context(), client.ObjectKey{Name: "custom"}, plugin))
+	assert.NilError(t, rm.k8sClient.Get(t.Context(), client.ObjectKey{Name: sharedPluginName}, plugin))
 	switch mode {
 	case "disabled":
 		plugin.Spec.Monitoring = &uiv1alpha1.MonitoringConfig{}
 		assert.NilError(t, rm.k8sClient.Update(t.Context(), plugin))
 	case "deleting":
-		plugin.Finalizers = []string{"test/pending"}
+		plugin.Finalizers = []string{finalizerName}
 		assert.NilError(t, rm.k8sClient.Update(t.Context(), plugin))
 		assert.NilError(t, rm.k8sClient.Delete(t.Context(), plugin))
 	case "absent":
@@ -61,45 +61,12 @@ func withdrawMonitoring(t *testing.T, rm resourceManager, mode string) {
 	}
 }
 
-func TestSharedMonitoringTeardown(t *testing.T) {
-	enableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring, uiv1alpha1.TypeLogging, uiv1alpha1.TypeDistributedTracing, uiv1alpha1.TypeTroubleshootingPanel)
-	for _, mode := range []string{"disabled", "deleting", "absent"} {
-		t.Run(mode, func(t *testing.T) {
-			rm := sharedReconcileTestManager(t, reconcileTestMonitoring("custom"))
-			installed := installSharedFrontend(t, rm)
-			withdrawMonitoring(t, rm, mode)
-			ready, err := reconcileTestPlan(t, rm)
-			assert.NilError(t, err)
-			assert.Assert(t, !ready)
-			for _, object := range sharedFrontendObjects(*installed.State) {
-				assert.Assert(t, apierrors.IsNotFound(rm.apiReader.Get(t.Context(), client.ObjectKeyFromObject(object), object)), "%T %s", object, object.GetName())
-			}
-			assertSharedRegistration(t, rm, false)
-			_, err = reconcileTestPlan(t, rm)
-			assert.NilError(t, err)
-			if mode == "disabled" {
-				plugin := &uiv1alpha1.UIPlugin{}
-				assert.NilError(t, rm.k8sClient.Get(t.Context(), client.ObjectKey{Name: "custom"}, plugin))
-				assert.Assert(t, meta.IsStatusConditionFalse(plugin.Status.Conditions, string(uiv1alpha1.AvailableCondition)))
-				assert.Assert(t, meta.IsStatusConditionTrue(plugin.Status.Conditions, string(uiv1alpha1.ReconciledCondition)))
-			}
-		})
-	}
-}
-
 func TestDisabledLegacyFrontendTeardown(t *testing.T) {
-	enableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring, uiv1alpha1.TypeLogging, uiv1alpha1.TypeDistributedTracing, uiv1alpha1.TypeTroubleshootingPanel)
-	plugin := reconcileTestMonitoring("custom")
+	plugin := reconcileTestMonitoring(sharedPluginName)
 	rm := sharedReconcileTestManager(t, plugin)
-	plan, err := rm.planSharedReconciliation(t.Context())
-	assert.NilError(t, err)
-	legacy := frontendCandidates(plan.Signals[0])
-	for _, object := range legacy {
-		assert.NilError(t, controllerutil.SetControllerReference(plugin, object, rm.scheme))
-		assert.NilError(t, rm.k8sClient.Create(t.Context(), object))
-	}
+	legacy := seedRelease16(t, rm, []*uiv1alpha1.UIPlugin{plugin})[plugin].frontend
 	withdrawMonitoring(t, rm, "disabled")
-	_, err = reconcileTestPlan(t, rm)
+	_, err := reconcileTestPlan(t, rm)
 	assert.NilError(t, err)
 	for _, object := range legacy {
 		assert.Assert(t, apierrors.IsNotFound(rm.apiReader.Get(t.Context(), client.ObjectKeyFromObject(object), object)))
@@ -107,15 +74,14 @@ func TestDisabledLegacyFrontendTeardown(t *testing.T) {
 }
 
 func TestSharedTeardownRejectsStaleEmptyPlan(t *testing.T) {
-	enableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring, uiv1alpha1.TypeLogging, uiv1alpha1.TypeDistributedTracing, uiv1alpha1.TypeTroubleshootingPanel)
-	rm := sharedReconcileTestManager(t, reconcileTestMonitoring("custom"))
+	rm := sharedReconcileTestManager(t, reconcileTestMonitoring(sharedPluginName))
 	installSharedFrontend(t, rm)
 	withdrawMonitoring(t, rm, "disabled")
 	stale, err := rm.planSharedReconciliation(t.Context())
 	assert.NilError(t, err)
-	plugin := reconcileTestMonitoring("custom")
+	plugin := reconcileTestMonitoring(sharedPluginName)
 	current := &uiv1alpha1.UIPlugin{}
-	assert.NilError(t, rm.k8sClient.Get(t.Context(), client.ObjectKey{Name: "custom"}, current))
+	assert.NilError(t, rm.k8sClient.Get(t.Context(), client.ObjectKey{Name: sharedPluginName}, current))
 	current.Spec = plugin.Spec
 	assert.NilError(t, rm.k8sClient.Update(t.Context(), current))
 	_, err = rm.reconcileSharedPlan(t.Context(), stale)
@@ -127,10 +93,9 @@ func TestSharedTeardownRejectsStaleEmptyPlan(t *testing.T) {
 }
 
 func TestSharedTeardownPreflightsAllOwners(t *testing.T) {
-	enableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring, uiv1alpha1.TypeLogging, uiv1alpha1.TypeDistributedTracing, uiv1alpha1.TypeTroubleshootingPanel)
 	for _, mode := range []string{"unowned", "foreign", "legacy", "co-owner"} {
 		t.Run(mode, func(t *testing.T) {
-			rm := sharedReconcileTestManager(t, reconcileTestMonitoring("custom"))
+			rm := sharedReconcileTestManager(t, reconcileTestMonitoring(sharedPluginName))
 			installSharedFrontend(t, rm)
 			withdrawMonitoring(t, rm, "disabled")
 			console := &osv1.ConsolePlugin{}
@@ -157,17 +122,16 @@ func TestSharedTeardownPreflightsAllOwners(t *testing.T) {
 			assert.NilError(t, err)
 			assert.Assert(t, deployment != nil)
 			plugin := &uiv1alpha1.UIPlugin{}
-			assert.NilError(t, rm.k8sClient.Get(t.Context(), client.ObjectKey{Name: "custom"}, plugin))
+			assert.NilError(t, rm.k8sClient.Get(t.Context(), client.ObjectKey{Name: sharedPluginName}, plugin))
 			assert.Assert(t, meta.IsStatusConditionTrue(plugin.Status.Conditions, string(uiv1alpha1.DegradedCondition)))
 		})
 	}
 }
 
 func TestSharedTeardownRetriesConsoleAndDeleteFailures(t *testing.T) {
-	enableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring, uiv1alpha1.TypeLogging, uiv1alpha1.TypeDistributedTracing, uiv1alpha1.TypeTroubleshootingPanel)
 	for _, mode := range []string{"console", "delete"} {
 		t.Run(mode, func(t *testing.T) {
-			rm := sharedReconcileTestManager(t, reconcileTestMonitoring("custom"))
+			rm := sharedReconcileTestManager(t, reconcileTestMonitoring(sharedPluginName))
 			installSharedFrontend(t, rm)
 			withdrawMonitoring(t, rm, "disabled")
 			original := rm.k8sClient
@@ -198,10 +162,9 @@ func TestSharedTeardownRetriesConsoleAndDeleteFailures(t *testing.T) {
 }
 
 func TestSharedTeardownReadFailuresPreserveFrontend(t *testing.T) {
-	enableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring, uiv1alpha1.TypeLogging, uiv1alpha1.TypeDistributedTracing, uiv1alpha1.TypeTroubleshootingPanel)
 	for _, stage := range []string{"list", "owner"} {
 		t.Run(stage, func(t *testing.T) {
-			rm := sharedReconcileTestManager(t, reconcileTestMonitoring("custom"))
+			rm := sharedReconcileTestManager(t, reconcileTestMonitoring(sharedPluginName))
 			installSharedFrontend(t, rm)
 			withdrawMonitoring(t, rm, "disabled")
 			plan, err := rm.planSharedReconciliation(t.Context())
@@ -232,8 +195,7 @@ func TestSharedTeardownReadFailuresPreserveFrontend(t *testing.T) {
 }
 
 func TestSharedTeardownConsoleConflictPreservesConcurrentRegistration(t *testing.T) {
-	enableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring, uiv1alpha1.TypeLogging, uiv1alpha1.TypeDistributedTracing, uiv1alpha1.TypeTroubleshootingPanel)
-	rm := sharedReconcileTestManager(t, reconcileTestMonitoring("custom"))
+	rm := sharedReconcileTestManager(t, reconcileTestMonitoring(sharedPluginName))
 	installSharedFrontend(t, rm)
 	withdrawMonitoring(t, rm, "disabled")
 	original := rm.k8sClient
@@ -260,11 +222,10 @@ func TestSharedTeardownConsoleConflictPreservesConcurrentRegistration(t *testing
 }
 
 func TestSharedTeardownPreservesBackendIdentities(t *testing.T) {
-	enableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring, uiv1alpha1.TypeLogging, uiv1alpha1.TypeDistributedTracing, uiv1alpha1.TypeTroubleshootingPanel)
-	plugin := reconcileTestMonitoring("custom")
+	plugin := reconcileTestMonitoring(sharedPluginName)
 	rm := sharedReconcileTestManager(t, plugin)
-	plan := installSharedFrontend(t, rm)
-	objects := backendFrontendDependencies(plan.Signals[0])
+	installSharedFrontend(t, rm)
+	objects := []client.Object{newHealthAnalyzerService("operator"), newServiceAccount("perses", "operator"), newKorrel8rNetworkPolicy("operator")}
 	for _, object := range objects {
 		assert.NilError(t, controllerutil.SetControllerReference(plugin, object, rm.scheme))
 		assert.NilError(t, rm.k8sClient.Create(t.Context(), object))
@@ -291,9 +252,8 @@ func TestSharedTeardownGarbageCollectableCoOwners(t *testing.T) {
 }
 
 func TestSharedFrontendOwnershipAcrossSignals(t *testing.T) {
-	enableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring, uiv1alpha1.TypeLogging, uiv1alpha1.TypeDistributedTracing, uiv1alpha1.TypeTroubleshootingPanel)
 	monitoring := reconcileTestMonitoring("monitoring")
-	tracing := cleanupTestSignalPlugin("custom-tracing", uiv1alpha1.TypeDistributedTracing)
+	tracing := cleanupTestSignalPlugin(uiv1alpha1.DistributedTracingPluginName, uiv1alpha1.TypeDistributedTracing)
 	rm := sharedReconcileTestManager(t, monitoring, tracing)
 	rm.pluginConf.Images["ui-distributed-tracing"] = "tracing-image"
 	installed := installSharedFrontend(t, rm)

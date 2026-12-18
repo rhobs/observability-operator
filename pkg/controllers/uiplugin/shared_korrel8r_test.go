@@ -54,6 +54,7 @@ func TestSharedKorrel8rIsOwnedByTheTroubleshootingPanel(t *testing.T) {
 	assert.Equal(t, deployment.Spec.Template.Spec.ServiceAccountName, sharedServiceAccountName)
 	policy := &networkingv1.NetworkPolicy{}
 	assert.NilError(t, rm.apiReader.Get(t.Context(), client.ObjectKey{Namespace: "operator", Name: korrel8rName + networkPolicyNameSuffix}, policy))
+	assert.Equal(t, policy.Labels["app.kubernetes.io/part-of"], policy.Name)
 	for _, object := range []client.Object{deployment, policy} {
 		owners := object.GetOwnerReferences()
 		assert.Equal(t, len(owners), 1, "%T", object)
@@ -133,7 +134,6 @@ func TestLegacyTroubleshootingPanelStillControlsItsOwnKorrel8r(t *testing.T) {
 }
 
 func TestLiveSharedTroubleshootingPanelReconcilesOneKorrel8r(t *testing.T) {
-	enableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring, uiv1alpha1.TypeLogging, uiv1alpha1.TypeDistributedTracing, uiv1alpha1.TypeTroubleshootingPanel)
 	monitoring := reconcileTestMonitoring("monitoring")
 	troubleshooting := cleanupTestSignalPlugin("troubleshooting-panel", uiv1alpha1.TypeTroubleshootingPanel)
 	rm := sharedReconcileTestManager(t, monitoring, troubleshooting)

@@ -19,22 +19,12 @@ type networkPolicyReconciler struct {
 	resourceOwner metav1.Object
 	apiReader     client.Reader
 	present       bool
-	shared        bool
 }
 
 // NewNetworkPolicyUpdater reconciles a policy without adopting an existing policy
 // unless its controller reference identifies the requested owner, including UID.
 func NewNetworkPolicyUpdater(resource *networkingv1.NetworkPolicy, owner metav1.Object, apiReader client.Reader) Reconciler {
 	return NewOptionalNetworkPolicyUpdater(resource, owner, apiReader, true)
-}
-
-// NewSharedNetworkPolicyUpdater requires prepared non-controller owner references.
-// Existing policies must share an exact owner identity with the desired policy;
-// a matching legacy controller owner can be converted in place. With no overlap,
-// wait for GC rather than adopting a policy from a previous owner's incarnation.
-// apiReader must bypass the cache, just as for NewNetworkPolicyUpdater.
-func NewSharedNetworkPolicyUpdater(resource *networkingv1.NetworkPolicy, apiReader client.Reader) Reconciler {
-	return networkPolicyReconciler{resource: resource, apiReader: apiReader, present: true, shared: true}
 }
 
 // NewNetworkPolicyDeleter deletes only a policy controlled by the requested owner.
@@ -68,21 +58,14 @@ func (r networkPolicyReconciler) desiredPolicy(scheme *runtime.Scheme) (*network
 	if desired.Name == "" || desired.Namespace == "" {
 		return nil, fmt.Errorf("NetworkPolicy %s: name and namespace must be set", key)
 	}
-	if r.shared {
-		if err := validateSharedOwners(desired.OwnerReferences); err != nil {
-			return nil, fmt.Errorf("NetworkPolicy %s: %w", key, err)
-		}
-		util.AddCommonLabels(desired, desired.Name)
-	} else {
-		if r.resourceOwner.GetUID() == "" {
-			return nil, fmt.Errorf("NetworkPolicy %s: controller owner UID must be set", key)
-		}
-		// Unlike the generic updater, reject cross-namespace owners.
-		if err := controllerutil.SetControllerReference(r.resourceOwner, desired, scheme); err != nil {
-			return nil, fmt.Errorf("NetworkPolicy %s: failed to set controller reference: %w", key, err)
-		}
-		util.AddCommonLabels(desired, r.resourceOwner.GetName())
+	if r.resourceOwner.GetUID() == "" {
+		return nil, fmt.Errorf("NetworkPolicy %s: controller owner UID must be set", key)
 	}
+	// Unlike the generic updater, reject cross-namespace owners.
+	if err := controllerutil.SetControllerReference(r.resourceOwner, desired, scheme); err != nil {
+		return nil, fmt.Errorf("NetworkPolicy %s: failed to set controller reference: %w", key, err)
+	}
+	util.AddCommonLabels(desired, r.resourceOwner.GetName())
 	desired.SetGroupVersionKind(networkingv1.SchemeGroupVersion.WithKind("NetworkPolicy"))
 	return desired, nil
 }
@@ -121,7 +104,7 @@ func (r networkPolicyReconciler) readOrReserve(ctx context.Context, c client.Cli
 func (r networkPolicyReconciler) reconcileExisting(ctx context.Context, c client.Client, current, desired *networkingv1.NetworkPolicy) error {
 	key := client.ObjectKeyFromObject(desired)
 	// This includes Create responses: admission may have changed the owner.
-	if err := r.checkOwners(current, desired); err != nil {
+	if err := checkNetworkPolicyController(current, *metav1.GetControllerOf(desired)); err != nil {
 		return err
 	}
 	if !r.present {
@@ -131,11 +114,6 @@ func (r networkPolicyReconciler) reconcileExisting(ctx context.Context, c client
 			return fmt.Errorf("NetworkPolicy %s: failed to delete: %w", key, err)
 		}
 		return nil
-	}
-	if r.shared {
-		if err := replaceSharedOwners(ctx, c, current, desired.OwnerReferences); err != nil {
-			return err
-		}
 	}
 	// Guard against concurrent edits/replacement, and never recreate a policy
 	// deleted after the ownership check.
@@ -147,12 +125,6 @@ func (r networkPolicyReconciler) reconcileExisting(ctx context.Context, c client
 	return nil
 }
 
-func (r networkPolicyReconciler) checkOwners(current, desired *networkingv1.NetworkPolicy) error {
-	if r.shared {
-		return CheckSharedOwners(current, desired.OwnerReferences)
-	}
-	return checkNetworkPolicyController(current, *metav1.GetControllerOf(desired))
-}
 func checkNetworkPolicyController(policy *networkingv1.NetworkPolicy, expected metav1.OwnerReference) error {
 	actual := metav1.GetControllerOf(policy)
 	// API versions may change across an upgrade, but the GroupKind, name, and

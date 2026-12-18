@@ -1,7 +1,6 @@
 package uiplugin
 
 import (
-	networkingv1 "k8s.io/api/networking/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	uiv1alpha1 "github.com/rhobs/observability-operator/pkg/apis/uiplugin/v1alpha1"
@@ -17,10 +16,6 @@ func sharedReconcilers(objects []client.Object, signals []sharedSignal, componen
 	for _, object := range objects {
 		desired := object.DeepCopyObject().(client.Object)
 		desired.SetOwnerReferences(owners)
-		if policy, ok := desired.(*networkingv1.NetworkPolicy); ok {
-			components = append(components, reconciler.NewSharedNetworkPolicyUpdater(policy, apiReader))
-			continue
-		}
 		// Labels must not depend on which contributor happens to be first.
 		components = append(components, reconciler.NewSharedOwnedUpdater(desired, component, apiReader))
 	}

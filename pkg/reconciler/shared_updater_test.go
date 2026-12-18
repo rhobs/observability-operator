@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -46,6 +47,10 @@ func sharedUpdaterResources() []client.Object {
 		}},
 		&corev1.Service{ObjectMeta: meta, Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Name: "https", Port: 9443}}}},
 		&corev1.ServiceAccount{ObjectMeta: meta},
+		&networkingv1.NetworkPolicy{ObjectMeta: meta, Spec: networkingv1.NetworkPolicySpec{
+			PodSelector: metav1.LabelSelector{MatchLabels: map[string]string{"app": "frontend"}},
+			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
+		}},
 		&corev1.ConfigMap{ObjectMeta: meta, Data: map[string]string{"config.yaml": "{}"}},
 		&rbacv1.Role{ObjectMeta: meta, Rules: []rbacv1.PolicyRule{{APIGroups: []string{""}, Resources: []string{"pods"}, Verbs: []string{"get"}}}},
 		&rbacv1.RoleBinding{ObjectMeta: meta, RoleRef: rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "Role", Name: "view"}},
@@ -106,6 +111,9 @@ func TestSharedUpdaterResourceLifecycle(t *testing.T) {
 					if service, ok := current.(*corev1.Service); ok && legacy {
 						require.Equal(t, "10.0.0.1", service.Spec.ClusterIP)
 					}
+					if policy, ok := current.(*networkingv1.NetworkPolicy); ok {
+						require.Equal(t, desired.(*networkingv1.NetworkPolicy).Spec, policy.Spec)
+					}
 					require.Equal(t, original, desired)
 				}
 			})
@@ -120,6 +128,9 @@ func TestSharedUpdaterRejectsOwnershipCollisions(t *testing.T) {
 		func(o client.Object) { o.GetOwnerReferences()[0].Name = "foreign" },
 		func(o client.Object) { o.GetOwnerReferences()[0].Kind = "Secret" },
 		func(o client.Object) { o.GetOwnerReferences()[0].APIVersion = "foreign/v1" },
+		func(o client.Object) {
+			o.SetOwnerReferences(append(o.GetOwnerReferences(), metav1.OwnerReference{APIVersion: "v1", Kind: "Secret", Name: "foreign", UID: "foreign"}))
+		},
 		func(o client.Object) {
 			ref := o.GetOwnerReferences()[0]
 			ref.UID, ref.Controller = "foreign", ptr.To(true)
@@ -294,11 +305,29 @@ func TestSharedUpdaterAPIErrors(t *testing.T) {
 }
 
 func TestSharedUpdaterInvalidDesiredOwners(t *testing.T) {
-	scheme, c := sharedUpdaterTestClient(t)
-	desired := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "frontend", Namespace: "operator"}}
-	err := NewSharedOwnedUpdater(desired, "monitoring", c).Reconcile(t.Context(), c, scheme)
-	require.Error(t, err)
-	require.True(t, apierrors.IsNotFound(c.Get(t.Context(), client.ObjectKeyFromObject(desired), &corev1.ConfigMap{})))
+	invalid := map[string]func(*corev1.ConfigMap){
+		"missing owners":          func(o *corev1.ConfigMap) { o.OwnerReferences = nil },
+		"missing UID":             func(o *corev1.ConfigMap) { o.OwnerReferences[0].UID = "" },
+		"missing name":            func(o *corev1.ConfigMap) { o.OwnerReferences[0].Name = "" },
+		"missing kind":            func(o *corev1.ConfigMap) { o.OwnerReferences[0].Kind = "" },
+		"missing API version":     func(o *corev1.ConfigMap) { o.OwnerReferences[0].APIVersion = "" },
+		"unparseable API version": func(o *corev1.ConfigMap) { o.OwnerReferences[0].APIVersion = "not/a/version" },
+		"controller owner":        func(o *corev1.ConfigMap) { o.OwnerReferences[0].Controller = ptr.To(true) },
+		"block owner deletion":    func(o *corev1.ConfigMap) { o.OwnerReferences[0].BlockOwnerDeletion = ptr.To(true) },
+		"duplicate owner UID": func(o *corev1.ConfigMap) {
+			o.OwnerReferences = append(o.OwnerReferences, o.OwnerReferences[0])
+		},
+	}
+	for name, mutate := range invalid {
+		t.Run(name, func(t *testing.T) {
+			scheme, c := sharedUpdaterTestClient(t)
+			desired := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "frontend", Namespace: "operator", OwnerReferences: sharedUpdaterOwners()}}
+			mutate(desired)
+			err := NewSharedOwnedUpdater(desired, "monitoring", c).Reconcile(t.Context(), c, scheme)
+			require.Error(t, err)
+			require.True(t, apierrors.IsNotFound(c.Get(t.Context(), client.ObjectKeyFromObject(desired), &corev1.ConfigMap{})))
+		})
+	}
 }
 
 func TestSharedUpdater(t *testing.T) {

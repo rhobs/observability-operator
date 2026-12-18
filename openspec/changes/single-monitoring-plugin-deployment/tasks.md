@@ -11,7 +11,7 @@ archived.
 
 ## 2. Shared ownership primitives
 
-- [x] 2.1 Implement the guarded shared policy updater, shared owned updater and owned deleter, sharing one name reservation, and verify tests cover legacy conversion, exact owner replacement, UID/resource-version guards, spoofed ownership, races and admission changes (`pkg/reconciler`)
+- [x] 2.1 Apply all shared frontend resources, including NetworkPolicies, with the guarded shared owned updater; use the exact-owner deleter for removal. Verify legacy conversion, exact owner replacement, UID/resource-version guards, spoofed ownership, races and admission changes (`pkg/reconciler`)
 
 ## 3. Frontend and backend split
 
@@ -29,7 +29,7 @@ archived.
 
 ## 5. Shared reconciliation
 
-- [x] 5.1 Gate ConsolePlugin publication and obsolete per-type frontend retirement on a current Available Deployment, and verify tests cover pending/available rollout, renamed CR cutover, registration migration, guarded deletion and backend preservation (`shared_reconcile.go`, `shared_cleanup.go`)
+- [x] 5.1 Gate ConsolePlugin publication and active contributors' per-type frontend retirement on a current Available Deployment. Cover registration migration, guarded deletion and backend preservation (`shared_reconcile.go`, `shared_cleanup.go`)
 - [x] 5.2 Implement disabled/last-contributor teardown with an uncached re-list, preflight ownership checks, deregistration before deletion and a legacy-Monitoring block, and verify tests cover re-enable races, stale empty plans, interrupted deletes and concurrent console edits (`shared_teardown.go`)
 - [x] 5.3 Mark copied frontend RBAC and retire it only after a full rollout, and verify tests cover all four RBAC kinds, desired/unmarked/other-namespace preservation, changed contributor snapshots and changed candidate metadata (`shared_rbac.go`)
 - [x] 5.4 Reconcile one shared Korrel8r instance owned by the TroubleshootingPanel contributor and removed without it, and verify tests cover its sole ownership, removal after the panel leaves (including a stale co-owner), Logging-only non-creation, legacy-routed and legacy-controlled instances and the shared service account (`shared_korrel8r.go`)
@@ -38,7 +38,8 @@ archived.
 ## 6. Controller routing
 
 - [x] 6.1 Wire shared reconciliation ahead of the requested CR's not-found/deletion returns, run legacy and shared paths independently, declare the ClusterRole/ClusterRoleBinding write verbs, and verify fake-client controller tests for mixed paths, missing requests and failure isolation (`controller.go`, `shared_controller.go`)
-- [x] 6.2 Cover the COO 1.6 → shared upgrade in unit tests against objects transcribed from `upstream/release-1.6`, for each signal alone, a custom-named Monitoring CR and all four together, and verify the legacy frontends serve until the shared rollout is available, are then deleted or adopted in place, RBAC is rebound to `monitoring-sa`, Korrel8r is taken over by the TroubleshootingPanel and the Logging tenant roles stay with their CR (`TestRelease16UpgradeCutover`). The project has no upgrade E2E harness
+- [x] 6.2 Test the COO 1.6 upgrade for each canonical signal and all four together using fixtures from `upstream/release-1.6`. Verify in-place adoption, availability-gated retirement, rebound frontend RBAC, TroubleshootingPanel ownership of Korrel8r and unchanged Logging tenant roles (`TestRelease16UpgradeCutover`).
+- [x] 6.3 Cover a deleting or already-absent contributor during the 1.6 upgrade. Remove its obsolete registration even after garbage collection; keep foreign, shared and still-serving registrations (`TestRelease16WithdrawalDuringRollout`).
 
 ## 7. Enablement
 

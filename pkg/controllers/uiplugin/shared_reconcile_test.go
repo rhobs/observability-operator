@@ -143,8 +143,7 @@ func markSharedAvailable(t *testing.T, rm resourceManager) {
 }
 
 func TestSharedPublicationWaitsForDeployment(t *testing.T) {
-	enableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring, uiv1alpha1.TypeLogging, uiv1alpha1.TypeDistributedTracing, uiv1alpha1.TypeTroubleshootingPanel)
-	rm := sharedReconcileTestManager(t, reconcileTestMonitoring("custom-monitoring"))
+	rm := sharedReconcileTestManager(t, reconcileTestMonitoring(sharedPluginName))
 	ready, err := reconcileTestPlan(t, rm)
 	assert.NilError(t, err)
 	assert.Assert(t, !ready)
@@ -166,32 +165,7 @@ func TestSharedPublicationWaitsForDeployment(t *testing.T) {
 	assert.Assert(t, ready)
 }
 
-func TestRenamedMonitoringKeepsLegacyPublicationDuringRollout(t *testing.T) {
-	enableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring, uiv1alpha1.TypeLogging, uiv1alpha1.TypeDistributedTracing, uiv1alpha1.TypeTroubleshootingPanel)
-	plugin := reconcileTestMonitoring("custom-monitoring")
-	rm := sharedReconcileTestManager(t, plugin)
-	info := getBasePluginInfo("operator", plugin.Name, "legacy-image")
-	legacy := newConsolePlugin(*info, "operator")
-	assert.NilError(t, controllerutil.SetControllerReference(plugin, legacy, rm.scheme))
-	assert.NilError(t, rm.k8sClient.Create(t.Context(), legacy))
-	uid := legacy.UID
-	ready, err := reconcileTestPlan(t, rm)
-	assert.NilError(t, err)
-	assert.Assert(t, !ready)
-	assert.NilError(t, rm.apiReader.Get(t.Context(), client.ObjectKeyFromObject(legacy), legacy))
-	assert.Equal(t, legacy.Spec.Backend.Service.Name, plugin.Name)
-	markSharedAvailable(t, rm)
-	ready, err = reconcileTestPlan(t, rm)
-	assert.NilError(t, err)
-	assert.Assert(t, ready)
-	assert.NilError(t, rm.apiReader.Get(t.Context(), client.ObjectKeyFromObject(legacy), legacy))
-	assert.Equal(t, legacy.UID, uid)
-	assert.Equal(t, legacy.Spec.Backend.Service.Name, sharedPluginName)
-	assert.Assert(t, metav1.GetControllerOf(legacy) == nil)
-}
-
 func TestSharedTakeoverPreservesSelectorsAndRejectsStaleAvailability(t *testing.T) {
-	enableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring, uiv1alpha1.TypeLogging, uiv1alpha1.TypeDistributedTracing, uiv1alpha1.TypeTroubleshootingPanel)
 	plugin := reconcileTestMonitoring(sharedPluginName)
 	rm := sharedReconcileTestManager(t, plugin)
 	live := newDeployment(*getBasePluginInfo("operator", sharedPluginName, "old-image"), "operator", nil)
@@ -228,7 +202,6 @@ func TestSharedTakeoverPreservesSelectorsAndRejectsStaleAvailability(t *testing.
 }
 
 func TestForeignSharedDeploymentBlocksFrontendWrites(t *testing.T) {
-	enableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring, uiv1alpha1.TypeLogging, uiv1alpha1.TypeDistributedTracing, uiv1alpha1.TypeTroubleshootingPanel)
 	plugin := reconcileTestMonitoring(sharedPluginName)
 	rm := sharedReconcileTestManager(t, plugin)
 	deployment := newDeployment(*getBasePluginInfo("operator", sharedPluginName, "foreign-image"), "operator", nil)
@@ -244,10 +217,10 @@ func TestForeignSharedDeploymentBlocksFrontendWrites(t *testing.T) {
 	assert.DeepEqual(t, current.Spec, deployment.Spec)
 }
 
-func TestSharedBackendsKeepOwnAccountAndErrors(t *testing.T) {
+func TestSharedBackendsUseMonitoringAccountAndScopeErrors(t *testing.T) {
 	for _, failBackend := range []bool{false, true} {
 		t.Run(fmt.Sprint(failBackend), func(t *testing.T) {
-			plugin := reconcileTestMonitoring("custom-monitoring")
+			plugin := reconcileTestMonitoring(sharedPluginName)
 			plugin.Spec.Monitoring.ClusterHealthAnalyzer = &uiv1alpha1.ClusterHealthAnalyzerReference{Enabled: true}
 			tracing := sharedTestSignals(t)[2]
 			tracing.Plugin.UID = "tracing-uid"
@@ -278,8 +251,12 @@ func TestSharedBackendsKeepOwnAccountAndErrors(t *testing.T) {
 			assert.Assert(t, !ready)
 			assert.Equal(t, errors.Is(err, failure), failBackend)
 			account := &corev1.ServiceAccount{}
-			assert.NilError(t, rm.apiReader.Get(t.Context(), client.ObjectKey{Name: plugin.Name + serviceAccountSuffix, Namespace: "operator"}, account))
-			assert.Equal(t, metav1.GetControllerOf(account).UID, plugin.UID)
+			if !failBackend {
+				health := &appsv1.Deployment{}
+				assert.NilError(t, rm.apiReader.Get(t.Context(), client.ObjectKey{Name: healthAnalyzerWorkloadName, Namespace: "operator"}, health))
+				assert.Equal(t, health.Spec.Template.Spec.ServiceAccountName, sharedServiceAccountName)
+				assert.Equal(t, metav1.GetControllerOf(health).UID, plugin.UID)
+			}
 			assert.NilError(t, rm.apiReader.Get(t.Context(), client.ObjectKey{Name: sharedServiceAccountName, Namespace: "operator"}, account))
 			assert.Assert(t, metav1.GetControllerOf(account) == nil)
 			for _, name := range []string{plugin.Name, tracing.Plugin.Name} {
@@ -293,8 +270,7 @@ func TestSharedBackendsKeepOwnAccountAndErrors(t *testing.T) {
 }
 
 func TestSharedExecutionPreservesFrontendOnInvalidState(t *testing.T) {
-	enableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring, uiv1alpha1.TypeLogging, uiv1alpha1.TypeDistributedTracing, uiv1alpha1.TypeTroubleshootingPanel)
-	plugin := reconcileTestMonitoring("custom")
+	plugin := reconcileTestMonitoring(sharedPluginName)
 	rm := sharedReconcileTestManager(t, plugin)
 	installSharedFrontend(t, rm)
 	before, err := rm.getSharedDeployment(t.Context())
@@ -312,15 +288,16 @@ func TestSharedExecutionPreservesFrontendOnInvalidState(t *testing.T) {
 }
 
 func TestSharedStatusFailureDoesNotStarveOtherContributors(t *testing.T) {
-	enableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring, uiv1alpha1.TypeLogging, uiv1alpha1.TypeDistributedTracing, uiv1alpha1.TypeTroubleshootingPanel)
-	a, b := reconcileTestMonitoring("a"), reconcileTestMonitoring("b")
+	a := cleanupTestSignalPlugin(uiv1alpha1.DistributedTracingPluginName, uiv1alpha1.TypeDistributedTracing)
+	b := reconcileTestMonitoring(sharedPluginName)
 	rm := sharedReconcileTestManager(t, a, b)
+	delete(rm.pluginConf.Images, "ui-monitoring")
 	failure := errors.New("status denied")
 	var updated []string
 	rm.k8sClient = interceptor.NewClient(rm.k8sClient.(client.WithWatch), interceptor.Funcs{
 		SubResourceUpdate: func(ctx context.Context, c client.Client, name string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
 			updated = append(updated, obj.GetName())
-			if obj.GetName() == "a" {
+			if obj.GetName() == a.Name {
 				return failure
 			}
 			return c.SubResource(name).Update(ctx, obj, opts...)
@@ -329,8 +306,8 @@ func TestSharedStatusFailureDoesNotStarveOtherContributors(t *testing.T) {
 	ready, err := reconcileTestPlan(t, rm)
 	assert.Assert(t, errors.Is(err, failure))
 	assert.Assert(t, !ready)
-	assert.DeepEqual(t, updated, []string{"a", "b"})
+	assert.DeepEqual(t, updated, []string{a.Name, b.Name})
 	current := &uiv1alpha1.UIPlugin{}
-	assert.NilError(t, rm.apiReader.Get(t.Context(), client.ObjectKey{Name: "b"}, current))
+	assert.NilError(t, rm.apiReader.Get(t.Context(), client.ObjectKeyFromObject(b), current))
 	assert.Equal(t, meta.FindStatusCondition(current.Status.Conditions, string(uiv1alpha1.DegradedCondition)).Status, metav1.ConditionTrue)
 }

@@ -16,7 +16,7 @@ func TestSharedOwnerRecomputation(t *testing.T) {
 	refs, err := sharedOwners(signals)
 	assert.NilError(t, err)
 	assert.Equal(t, len(refs), 4)
-	for i, name := range []string{"custom-monitoring", "distributed-tracing", "logging", "troubleshooting-panel"} {
+	for i, name := range []string{"distributed-tracing", "logging", sharedPluginName, "troubleshooting-panel"} {
 		assert.Equal(t, refs[i].Name, name)
 		assert.Equal(t, refs[i].UID, types.UID(name+"-uid"))
 		assert.Equal(t, refs[i].APIVersion, "observability.openshift.io/v1alpha1")
@@ -30,7 +30,7 @@ func TestSharedOwnerRecomputation(t *testing.T) {
 	updated, err := sharedOwners(signals[:2])
 	assert.NilError(t, err)
 	assert.Equal(t, len(updated), 2)
-	assert.Equal(t, updated[0].UID, types.UID("recreated-monitoring-uid"))
+	assert.Equal(t, updated[1].UID, types.UID("recreated-monitoring-uid"))
 
 	reversed, err := sharedOwners([]sharedSignal{signals[1], signals[0]})
 	assert.NilError(t, err)

@@ -30,11 +30,10 @@ monitoring-plugin image and runtime contract from
   reconcile one shared Korrel8r instance owned by the TroubleshootingPanel
   contributor, its only consumer in the merged frontend.
 - Wait for the shared Deployment to be current and Available before publishing the
-  ConsolePlugin or retiring per-type frontends; deregister only after the last
-  effective contributor is gone.
-- Migrate and clean up obsolete per-type frontend resources with guarded,
-  exact-owner deletion, preserving backend workloads and resources that share a
-  CR name with a backend.
+  ConsolePlugin or retiring an active contributor's frontend. Deregister the
+  shared plugin only after the last effective contributor is gone.
+- Adopt the canonical COO 1.6 Monitoring frontend in place. Retire the other
+  per-type frontends with exact-owner deletion, preserving backend workloads.
 - Preserve the last known good shared runtime when rendering, placement or
   ownership fails, and report `Degraded` instead of withdrawing resources.
 - Treat explicitly disabled optional Monitoring features as valid base-feature

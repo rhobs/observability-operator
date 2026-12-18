@@ -197,9 +197,13 @@ func (rm resourceManager) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 }
 
 func (rm resourceManager) reconcileRequestedUIPlugin(ctx context.Context, req ctrl.Request, sharedEnabled bool) (ctrl.Result, error) {
-	plugin, err := rm.getUIPlugin(ctx, req)
-	if err != nil || plugin == nil {
-		return ctrl.Result{}, err
+	// A cache miss must not withdraw a live or recently recreated CR's registration.
+	plugin := &uiv1alpha1.UIPlugin{}
+	if err := rm.apiReader.Get(ctx, req.NamespacedName, plugin); err != nil {
+		if sharedEnabled && apierrors.IsNotFound(err) {
+			return ctrl.Result{}, rm.retireWithdrawnRegistration(ctx, req.Name, "")
+		}
+		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
 	entry, lookupErr := lookupImageAndFeatures(plugin.Spec.Type, rm.clusterVersion)
@@ -207,7 +211,10 @@ func (rm resourceManager) reconcileRequestedUIPlugin(ctx context.Context, req ct
 		// The obsolete finalizer must not block GC while a new sole owner
 		// waits for shared resource names to become available.
 		if !plugin.DeletionTimestamp.IsZero() {
-			return ctrl.Result{}, rm.removeLegacyFinalizer(ctx, plugin)
+			return ctrl.Result{}, errors.Join(
+				rm.retireWithdrawnRegistration(ctx, plugin.Name, plugin.UID),
+				rm.removeLegacyFinalizer(ctx, plugin),
+			)
 		}
 		return ctrl.Result{}, nil
 	}
@@ -384,18 +391,23 @@ func (rm resourceManager) removeLegacyFinalizer(ctx context.Context, plugin *uiv
 	return nil
 }
 
-func (rm resourceManager) getUIPlugin(ctx context.Context, req ctrl.Request) (*uiv1alpha1.UIPlugin, error) {
-	logger := rm.logger.WithValues("plugin", req.NamespacedName)
+// Admission fixes each CR name, even when the delete event arrives after GC.
+// Monitoring's registration belongs to the shared frontend, not the deleted CR.
+var perTypeFrontendSignals = map[string]uiv1alpha1.UIPluginType{
+	uiv1alpha1.LoggingPluginName:              uiv1alpha1.TypeLogging,
+	uiv1alpha1.DistributedTracingPluginName:   uiv1alpha1.TypeDistributedTracing,
+	uiv1alpha1.TroubleshootingPanelPluginName: uiv1alpha1.TypeTroubleshootingPanel,
+}
 
-	plugin := uiv1alpha1.UIPlugin{}
-
-	if err := rm.k8sClient.Get(ctx, req.NamespacedName, &plugin); err != nil {
-		if apierrors.IsNotFound(err) {
-			logger.V(3).Info("stack could not be found; may be marked for deletion")
-			return nil, nil
-		}
-		return nil, err
+func (rm resourceManager) retireWithdrawnRegistration(ctx context.Context, name string, uid types.UID) error {
+	signal, ok := perTypeFrontendSignals[name]
+	if !ok {
+		return nil
 	}
-
-	return &plugin, nil
+	entry, err := lookupImageAndFeatures(signal, rm.clusterVersion)
+	if err != nil || !entry.SharedDeployment {
+		return nil
+	}
+	_, err = rm.retireLegacyRegistration(ctx, ConsoleNameForType(signal), name, uid)
+	return err
 }

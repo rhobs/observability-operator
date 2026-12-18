@@ -20,26 +20,14 @@ import (
 	"github.com/rhobs/observability-operator/pkg/reconciler"
 )
 
-func enableSharedSignalForTest(t *testing.T, pluginTypes ...uiv1alpha1.UIPluginType) {
-	t.Helper()
-	setSharedSignalsForTest(t, true, pluginTypes)
-}
-
 func disableSharedSignalForTest(t *testing.T, pluginTypes ...uiv1alpha1.UIPluginType) {
-	t.Helper()
-	setSharedSignalsForTest(t, false, pluginTypes)
-}
-
-// setSharedSignalsForTest overrides SharedDeployment for the given types on a copy
-// of the compatibility matrix, restored when the test ends.
-func setSharedSignalsForTest(t *testing.T, shared bool, pluginTypes []uiv1alpha1.UIPluginType) {
 	t.Helper()
 	original := compatibilityMatrix
 	compatibilityMatrix = slices.Clone(original)
 	t.Cleanup(func() { compatibilityMatrix = original })
 	for i := range compatibilityMatrix {
 		if slices.Contains(pluginTypes, compatibilityMatrix[i].PluginType) {
-			compatibilityMatrix[i].SharedDeployment = shared
+			compatibilityMatrix[i].SharedDeployment = false
 		}
 	}
 }

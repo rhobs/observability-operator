@@ -28,7 +28,6 @@ func liveReconcile(t *testing.T, rm resourceManager, name string) (ctrl.Result, 
 }
 
 func TestLiveDisabledPersesDeletesGlobalDatasource(t *testing.T) {
-	enableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring, uiv1alpha1.TypeLogging, uiv1alpha1.TypeDistributedTracing, uiv1alpha1.TypeTroubleshootingPanel)
 	rm := sharedReconcileTestManager(t, reconcileTestMonitoring(sharedPluginName))
 	global := &persesv1alpha2.PersesGlobalDatasource{ObjectMeta: metav1.ObjectMeta{Name: "global-thanos-querier-datasource"}}
 	namespaced := &persesv1alpha2.PersesDatasource{ObjectMeta: metav1.ObjectMeta{Name: global.Name, Namespace: "operator"}}
@@ -41,16 +40,13 @@ func TestLiveDisabledPersesDeletesGlobalDatasource(t *testing.T) {
 }
 
 func TestLiveSharedMonitoringRouting(t *testing.T) {
-	enableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring, uiv1alpha1.TypeLogging, uiv1alpha1.TypeDistributedTracing, uiv1alpha1.TypeTroubleshootingPanel)
-	plugin := reconcileTestMonitoring("custom")
+	plugin := reconcileTestMonitoring(sharedPluginName)
 	plugin.Finalizers = []string{finalizerName}
 	plugin.Annotations = map[string]string{"user": "preserved"}
 	rm := sharedReconcileTestManager(t, plugin)
 	result, err := liveReconcile(t, rm, "missing-request")
 	assert.NilError(t, err)
 	assert.Assert(t, result.RequeueAfter > 0)
-	legacy := &appsv1.Deployment{}
-	assert.Assert(t, apierrors.IsNotFound(rm.apiReader.Get(t.Context(), client.ObjectKey{Namespace: "operator", Name: plugin.Name}, legacy)))
 	assert.NilError(t, rm.apiReader.Get(t.Context(), client.ObjectKey{Name: plugin.Name}, plugin))
 	assert.Equal(t, plugin.Annotations["observability.openshift.io/api-support"], string(GeneralAvailability))
 	assert.Equal(t, plugin.Annotations["user"], "preserved")
@@ -70,43 +66,38 @@ func TestLiveSharedMonitoringRouting(t *testing.T) {
 }
 
 func TestLiveSharedWithdrawalEvents(t *testing.T) {
-	enableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring, uiv1alpha1.TypeLogging, uiv1alpha1.TypeDistributedTracing, uiv1alpha1.TypeTroubleshootingPanel)
 	for _, mode := range []string{"disabled", "deleting", "absent"} {
 		t.Run(mode, func(t *testing.T) {
-			rm := sharedReconcileTestManager(t, reconcileTestMonitoring("custom"))
-			_, err := liveReconcile(t, rm, "custom")
-			assert.NilError(t, err)
-			markSharedAvailable(t, rm)
-			_, err = liveReconcile(t, rm, "custom")
-			assert.NilError(t, err)
-			if mode == "deleting" {
-				plugin := &uiv1alpha1.UIPlugin{}
-				assert.NilError(t, rm.k8sClient.Get(t.Context(), client.ObjectKey{Name: "custom"}, plugin))
-				plugin.Finalizers = []string{finalizerName}
-				assert.NilError(t, rm.k8sClient.Update(t.Context(), plugin))
-				assert.NilError(t, rm.k8sClient.Delete(t.Context(), plugin))
-			} else {
-				withdrawMonitoring(t, rm, mode)
+			plugin := reconcileTestMonitoring(sharedPluginName)
+			rm := sharedReconcileTestManager(t, plugin)
+			installed := installSharedFrontend(t, rm)
+			withdrawMonitoring(t, rm, mode)
+			for range 2 {
+				result, err := liveReconcile(t, rm, plugin.Name)
+				assert.NilError(t, err)
+				assert.Equal(t, result, ctrl.Result{})
+				assertSharedRegistration(t, rm, false)
 			}
-			_, err = liveReconcile(t, rm, "custom")
-			assert.NilError(t, err)
-			deployment, err := rm.getSharedDeployment(t.Context())
-			assert.NilError(t, err)
-			assert.Assert(t, deployment == nil)
-			assertSharedRegistration(t, rm, false)
-			if mode == "deleting" {
-				assert.Assert(t, apierrors.IsNotFound(rm.apiReader.Get(t.Context(), client.ObjectKey{Name: "custom"}, &uiv1alpha1.UIPlugin{})))
+			for _, object := range sharedFrontendObjects(*installed.State) {
+				assert.Assert(t, apierrors.IsNotFound(rm.apiReader.Get(t.Context(), client.ObjectKeyFromObject(object), object)), "%T %s", object, object.GetName())
+			}
+			err := rm.apiReader.Get(t.Context(), client.ObjectKeyFromObject(plugin), plugin)
+			if mode == "disabled" {
+				assert.NilError(t, err)
+				assert.Assert(t, meta.IsStatusConditionFalse(plugin.Status.Conditions, string(uiv1alpha1.AvailableCondition)))
+				assert.Assert(t, meta.IsStatusConditionTrue(plugin.Status.Conditions, string(uiv1alpha1.ReconciledCondition)))
+			} else {
+				assert.Assert(t, apierrors.IsNotFound(err))
 			}
 		})
 	}
 }
 
 func TestLiveSharedErrorsDoNotStarveLegacy(t *testing.T) {
-	enableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring)
 	disableSharedSignalForTest(t, uiv1alpha1.TypeDistributedTracing)
 	for _, stage := range []string{"render", "list", "metadata", "runtime", "status"} {
 		t.Run(stage, func(t *testing.T) {
-			monitoring := reconcileTestMonitoring("custom")
+			monitoring := reconcileTestMonitoring(sharedPluginName)
 			tracing := sharedTestSignals(t)[2].Plugin
 			tracing.UID = "tracing-uid"
 			tracing.Spec.DistributedTracing = &uiv1alpha1.DistributedTracingConfig{Timeout: "60s"}
@@ -170,9 +161,8 @@ func sharedControllerFailureClient(c client.WithWatch, plugin *uiv1alpha1.UIPlug
 }
 
 func TestLiveLegacyErrorDoesNotStarveShared(t *testing.T) {
-	enableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring)
 	disableSharedSignalForTest(t, uiv1alpha1.TypeDistributedTracing)
-	monitoring := reconcileTestMonitoring("custom")
+	monitoring := reconcileTestMonitoring(sharedPluginName)
 	legacy := sharedTestSignals(t)[2].Plugin
 	legacy.UID = "tracing-uid"
 	legacy.Spec.DistributedTracing = &uiv1alpha1.DistributedTracingConfig{Timeout: "60s"}
@@ -191,8 +181,7 @@ func TestLiveLegacyErrorDoesNotStarveShared(t *testing.T) {
 }
 
 func TestLivePlacementConflictRetainsDeployment(t *testing.T) {
-	enableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring, uiv1alpha1.TypeLogging, uiv1alpha1.TypeDistributedTracing, uiv1alpha1.TypeTroubleshootingPanel)
-	monitoring := reconcileTestMonitoring("custom")
+	monitoring := reconcileTestMonitoring(sharedPluginName)
 	monitoring.Spec.Deployment = &uiv1alpha1.DeploymentConfig{NodeSelector: map[string]string{"node": "first"}}
 	rm := sharedReconcileTestManager(t, monitoring)
 	rm.pluginConf.Images["ui-distributed-tracing"] = "tracing-image"
@@ -221,25 +210,15 @@ func TestLivePlacementConflictRetainsDeployment(t *testing.T) {
 }
 
 func TestLiveMonitoringUsesMatrixRouting(t *testing.T) {
-	original := compatibilityMatrix
-	compatibilityMatrix = slices.Clone(original)
-	t.Cleanup(func() { compatibilityMatrix = original })
-	for i := range compatibilityMatrix {
-		if compatibilityMatrix[i].PluginType == uiv1alpha1.TypeMonitoring {
-			compatibilityMatrix[i].SharedDeployment = false
-		}
-	}
-	plugin := reconcileTestMonitoring("custom")
+	disableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring)
+	plugin := reconcileTestMonitoring(sharedPluginName)
 	plugin.Annotations = map[string]string{"observability.openshift.io/api-support": string(GeneralAvailability)}
 	rm := sharedReconcileTestManager(t, plugin)
 	_, err := liveReconcile(t, rm, plugin.Name)
 	assert.NilError(t, err)
 	deployment := &appsv1.Deployment{}
-	assert.NilError(t, rm.apiReader.Get(t.Context(), client.ObjectKey{Namespace: "operator", Name: "custom"}, deployment))
+	assert.NilError(t, rm.apiReader.Get(t.Context(), client.ObjectKey{Namespace: "operator", Name: plugin.Name}, deployment))
 	assert.Equal(t, metav1.GetControllerOf(deployment).UID, plugin.UID)
-	shared, err := rm.getSharedDeployment(t.Context())
-	assert.NilError(t, err)
-	assert.Assert(t, shared == nil)
 }
 
 func TestSharedRoutingOffPreservesConsoleRegistration(t *testing.T) {
@@ -265,15 +244,14 @@ func TestSharedRoutingOffPreservesConsoleRegistration(t *testing.T) {
 }
 
 func TestLiveSharedDeletionKeepsRemainingOwnerRegistered(t *testing.T) {
-	enableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring)
-	remaining := reconcileTestMonitoring("remaining")
+	remaining := reconcileTestMonitoring(sharedPluginName)
 	rm := sharedReconcileTestManager(t, remaining)
 	_, err := liveReconcile(t, rm, remaining.Name)
 	assert.NilError(t, err)
 	markSharedAvailable(t, rm)
 	_, err = liveReconcile(t, rm, remaining.Name)
 	assert.NilError(t, err)
-	deleting := reconcileTestMonitoring("deleting")
+	deleting := cleanupTestSignalPlugin(uiv1alpha1.DistributedTracingPluginName, uiv1alpha1.TypeDistributedTracing)
 	deleting.Finalizers = []string{finalizerName}
 	assert.NilError(t, rm.k8sClient.Create(t.Context(), deleting))
 	assert.NilError(t, rm.k8sClient.Delete(t.Context(), deleting))
@@ -292,8 +270,7 @@ func TestLiveSharedDeletionKeepsRemainingOwnerRegistered(t *testing.T) {
 }
 
 func TestLiveSharedDeletionReleasesLegacyFinalizerOnFailure(t *testing.T) {
-	enableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring)
-	plugin := reconcileTestMonitoring("custom")
+	plugin := reconcileTestMonitoring(sharedPluginName)
 	plugin.Finalizers = []string{finalizerName}
 	now := metav1.Now()
 	plugin.DeletionTimestamp = &now

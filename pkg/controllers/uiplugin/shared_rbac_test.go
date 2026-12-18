@@ -17,7 +17,6 @@ import (
 
 func sharedRBACTestManager(t *testing.T) (resourceManager, *uiv1alpha1.UIPlugin, []client.Object) {
 	t.Helper()
-	enableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring, uiv1alpha1.TypeLogging, uiv1alpha1.TypeDistributedTracing, uiv1alpha1.TypeTroubleshootingPanel)
 	tracing := sharedTestSignals(t)[2].Plugin
 	tracing.UID = "tracing-uid"
 	rm := sharedReconcileTestManager(t, reconcileTestMonitoring(sharedPluginName), tracing)

@@ -114,7 +114,7 @@ func renderSharedInfo(contributors []sharedSignal, namespace, image string) (*UI
 	}
 
 	// getBasePluginInfo contributes exactly one proxy: the shared backend.
-	info.Proxies, err = mergeSharedProxies(info.Proxies[0], contributors, namespace)
+	info.Proxies, err = mergeSharedProxies(info.Proxies[0], contributors)
 	return info, err
 }
 
@@ -226,16 +226,21 @@ func appendSharedArgs(info *UIPluginInfo, features map[string]bool, signal share
 
 // mergeSharedProxies keeps every alias on one service; the shared frontend always
 // serves the backend alias.
-func mergeSharedProxies(backend PluginProxy, signals []sharedSignal, namespace string) ([]PluginProxy, error) {
+func mergeSharedProxies(backend PluginProxy, signals []sharedSignal) ([]PluginProxy, error) {
 	proxies := map[string]PluginProxy{backend.Alias: backend}
 	for _, signal := range signals {
 		for _, proxy := range signal.Info.Proxies {
-			// The merged frontend calls Korrel8r only for the troubleshooting
-			// feature, so only TroubleshootingPanel contributes that proxy.
-			if proxy.Alias == korrel8rName && signal.Plugin.Spec.Type != uiv1alpha1.TypeTroubleshootingPanel {
-				continue
+			switch proxy.Alias {
+			case korrel8rName:
+				if signal.Plugin.Spec.Type != uiv1alpha1.TypeTroubleshootingPanel {
+					continue
+				}
+			case sharedBackendAlias:
+				if signal.Plugin.Spec.Type != uiv1alpha1.TypeLogging {
+					continue // Shared backend is already present.
+				}
+				proxy.Alias = sharedLoggingAlias
 			}
-			proxy = retargetSharedProxy(proxy, signal, namespace, backend)
 			if existing, ok := proxies[proxy.Alias]; ok && existing != proxy {
 				return nil, fmt.Errorf("UIPlugin %s has conflicting proxy alias %q", signal.Plugin.Name, proxy.Alias)
 			}
@@ -247,25 +252,6 @@ func mergeSharedProxies(backend PluginProxy, signals []sharedSignal, namespace s
 		merged = append(merged, proxies[alias])
 	}
 	return merged, nil
-}
-
-// retargetSharedProxy points the proxies a contributor serves itself at the shared
-// deployment. Logging's backend is its Loki gateway, so it keeps its target under the
-// Loki alias; other proxies keep theirs unless they point at the CR's own service.
-func retargetSharedProxy(proxy PluginProxy, signal sharedSignal, namespace string, backend PluginProxy) PluginProxy {
-	switch proxy.Alias {
-	case sharedBackendAlias:
-		if signal.Plugin.Spec.Type == uiv1alpha1.TypeLogging {
-			proxy.Alias = sharedLoggingAlias
-			return proxy
-		}
-		return backend
-	case alertmanagerProxyAlias, thanosProxyAlias:
-		if proxy.ServiceNamespace == namespace && proxy.ServiceName == signal.Info.Name {
-			proxy.ServiceName = backend.ServiceName
-		}
-	}
-	return proxy
 }
 
 // objectIdentity names a desired or live object by Go type and key. Cluster-scoped

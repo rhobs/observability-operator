@@ -188,7 +188,7 @@ only when the last effective contributor is gone.
 
 - **WHEN** the shared Deployment is pending, stale or has no available replicas
 - **THEN** `monitoring-console-plugin` is not added to the console's plugin list
-- **AND** existing console registrations are unchanged
+- **AND** active contributors keep their existing registrations
 
 #### Scenario: Deployment ready
 
@@ -207,15 +207,15 @@ only when the last effective contributor is gone.
 After the shared frontend is published and registered, the operator SHALL remove the
 obsolete per-type frontend Deployment, Service, ServiceAccount, ConfigMap, frontend
 RBAC, frontend NetworkPolicy and ConsolePlugin registration for each migrated
-contributor, including resources named after a renamed CR. It SHALL never remove
-backend workloads, tenant RBAC or the desired shared identities, and deletion SHALL
-require exact owner identity with UID and resource-version guards.
+contributor. Migration covers the fixed CR names admitted by COO 1.6. It SHALL
+preserve backend workloads, tenant RBAC and desired shared identities; deletion
+SHALL require exact owner identity with UID and resource-version guards.
 
-#### Scenario: Renamed Monitoring CR
+#### Scenario: Monitoring upgrades in place
 
-- **WHEN** a Monitoring CR named other than `monitoring` migrates to the shared path
-- **THEN** the shared `monitoring*` objects are created
-- **AND** the CR-named frontend objects are deleted only after the shared Deployment is available and the shared plugin is registered
+- **WHEN** the COO 1.6 `monitoring` frontend moves to the shared path
+- **THEN** the Deployment keeps its UID and immutable selector, and the Service keeps its IP
+- **AND** `monitoring-console-plugin` stays registered
 - **AND** Perses and health-analyzer resources survive
 
 #### Scenario: Another signal migrates
@@ -223,6 +223,12 @@ require exact owner identity with UID and resource-version guards.
 - **WHEN** a non-Monitoring signal moves to the shared path
 - **THEN** its per-type console registration is removed before its obsolete frontend objects are deleted
 - **AND** the shared registration exists throughout the cutover
+
+#### Scenario: Contributor deleted before rollout
+
+- **WHEN** a non-Monitoring shared signal is deleted before its COO 1.6 frontend has migrated
+- **THEN** its obsolete registration is removed even if its ConsolePlugin was already garbage-collected
+- **AND** a foreign ConsolePlugin's registration, the shared registration and other contributors' registrations are preserved
 
 #### Scenario: Interrupted cutover
 

@@ -63,10 +63,6 @@ func (rm resourceManager) reconcileSharedBackends(ctx context.Context, plan *sha
 			continue
 		}
 		components := sharedBackendReconcilers(signal.Plugin, *signal.Info, rm.logger, rm.apiReader)
-		if signal.Plugin.Name != sharedPluginName && pluginBackendFeatures(signal.Plugin, *signal.Info).healthAnalyzer {
-			account := reconciler.NewUpdater(newServiceAccount(signal.Plugin.Name, rm.pluginConf.ResourcesNamespace), signal.Plugin)
-			components = append([]reconciler.Reconciler{account}, components...)
-		}
 		if err := rm.applyComponents(ctx, components); err != nil {
 			backendErrors[signal.Plugin.Name] = fmt.Errorf("UIPlugin %s backend: %w", signal.Plugin.Name, err)
 		}

@@ -10,6 +10,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	uiv1alpha1 "github.com/rhobs/observability-operator/pkg/apis/uiplugin/v1alpha1"
+	"github.com/rhobs/observability-operator/pkg/controllers/util"
 	"github.com/rhobs/observability-operator/pkg/reconciler"
 )
 
@@ -28,7 +29,9 @@ func (rm resourceManager) applySharedKorrel8r(ctx context.Context, plan *sharedP
 		return rm.removeSharedKorrel8r(ctx)
 	}
 	// The policy precedes the workload it selects, as on the frontend path.
-	objects := append([]client.Object{newKorrel8rNetworkPolicy(namespace)}, korrel8rBackendObjects(namespace, sharedKorrel8rInfo(*user.Info))...)
+	policy := newKorrel8rNetworkPolicy(namespace)
+	policy.Labels = map[string]string{util.PartOfLabel: policy.Name}
+	objects := append([]client.Object{policy}, korrel8rBackendObjects(namespace, sharedKorrel8rInfo(*user.Info))...)
 	components, err := sharedReconcilers(objects, []sharedSignal{user}, korrel8rName, rm.apiReader)
 	if err != nil {
 		return err

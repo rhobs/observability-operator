@@ -109,7 +109,6 @@ func seedSharedEnvtestLegacy(t *testing.T, rm resourceManager, plugin *uiv1alpha
 
 func TestSharedControllerAPIServerTakeover(t *testing.T) {
 	rm := sharedEnvtestManager(t)
-	enableSharedSignalForTest(t, sharedSignalTypes...)
 	plugin := reconcileTestMonitoring(sharedPluginName)
 	plugin.UID = ""
 	assert.NilError(t, rm.k8sClient.Create(t.Context(), plugin))
@@ -145,7 +144,6 @@ func TestSharedControllerAPIServerTakeover(t *testing.T) {
 
 func TestSharedControllerAPIServerRBAC(t *testing.T) {
 	rm := sharedEnvtestManager(t)
-	enableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring, uiv1alpha1.TypeLogging, uiv1alpha1.TypeDistributedTracing, uiv1alpha1.TypeTroubleshootingPanel)
 	rm.pluginConf.Images["ui-distributed-tracing"] = "tracing-image"
 	monitoring := reconcileTestMonitoring(sharedPluginName)
 	tracing := sharedTestSignals(t)[2].Plugin
@@ -183,7 +181,6 @@ func TestSharedControllerAPIServerRBAC(t *testing.T) {
 
 func TestSharedControllerAPIServerPerses(t *testing.T) {
 	rm := sharedEnvtestManager(t)
-	enableSharedSignalForTest(t, sharedSignalTypes...)
 	plugin := reconcileTestMonitoring(sharedPluginName)
 	plugin.UID = ""
 	plugin.Spec.Monitoring.Perses = &uiv1alpha1.PersesReference{Enabled: true}

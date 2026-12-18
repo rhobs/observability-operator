@@ -21,7 +21,7 @@ import (
 func sharedTestSignals(t *testing.T) []sharedSignal {
 	t.Helper()
 	monitoring := pluginConfigPerses.DeepCopy()
-	monitoring.Name = "custom-monitoring"
+	monitoring.Name = sharedPluginName
 	monitoring.Spec.Type = uiv1alpha1.TypeMonitoring
 	monitoringInfo, err := createMonitoringPluginInfo(monitoring, "operator", monitoring.Name, "image", nil, "health", "perses")
 	assert.NilError(t, err)
@@ -322,39 +322,11 @@ func TestRenderSharedStateConfigurationAndRBACPlacement(t *testing.T) {
 	})
 }
 
-// TestRenderSharedStateProxyRewrites pins the retargeting of the proxies a CR serves
-// itself, including CRs named after a sibling service.
-func TestRenderSharedStateProxyRewrites(t *testing.T) {
-	acmMonitoring := pluginConfigAll.DeepCopy()
-	acmMonitoring.Name = "perses"
-	acmMonitoring.Spec.Type = uiv1alpha1.TypeMonitoring
-	acmInfo, err := createMonitoringPluginInfo(acmMonitoring, "operator", acmMonitoring.Name, "image", nil, "health", "perses")
-	assert.NilError(t, err)
-
-	namedKorrel8r := placementPlugin(korrel8rName, nil)
-	namedKorrel8r.Spec.Type = uiv1alpha1.TypeTroubleshootingPanel
-	namedKorrel8r.Spec.TroubleshootingPanel = &uiv1alpha1.TroubleshootingPanelConfig{Timeout: "45s"}
-	namedKorrel8rInfo, err := createTroubleshootingPanelPluginInfo(namedKorrel8r, "operator", namedKorrel8r.Name, "image", nil)
-	assert.NilError(t, err)
-
-	state, errs := renderSharedState([]sharedSignal{{Plugin: acmMonitoring, Info: acmInfo}, {Plugin: namedKorrel8r, Info: namedKorrel8rInfo}}, "operator", "image")
-	assertNoErrors(t, errs)
-	proxies := sharedProxiesByAlias(t, state)
-
-	// The CR's own ACM proxies move to the shared deployment.
-	assert.Equal(t, proxies[alertmanagerProxyAlias].ServiceName, sharedPluginName)
-	assert.Equal(t, proxies[thanosProxyAlias].ServiceName, sharedPluginName)
-	// Proxies to other backends keep their target even though the CR is named after them.
-	assert.Equal(t, proxies[persesServiceName].ServiceName, persesServiceName)
-	assert.Equal(t, proxies[korrel8rName].ServiceName, korrel8rName)
-	assert.Equal(t, proxies[sharedBackendAlias].ServiceName, sharedPluginName)
-}
-
 // TestRenderSharedStateDisabledMonitoring covers the CR that contributes nothing
 // because all its own features are disabled.
 func TestRenderSharedStateDisabledMonitoring(t *testing.T) {
 	disabled := pluginConfigPerses.DeepCopy()
-	disabled.Name = "disabled-monitoring"
+	disabled.Name = sharedPluginName
 	disabled.Spec.Type = uiv1alpha1.TypeMonitoring
 	disabled.Spec.Monitoring = &uiv1alpha1.MonitoringConfig{}
 	disabledInfo, err := createMonitoringPluginInfo(disabled, "operator", disabled.Name, "image", nil, "health", "perses")
@@ -403,7 +375,7 @@ func TestRenderSharedStatePlacementConflict(t *testing.T) {
 	var conflict placementConflict
 	assert.Assert(t, errors.As(errs[0], &conflict), "expected a placementConflict, got %T", errs[0])
 	assert.DeepEqual(t, conflict.Contributors, []placementContributor{
-		{Name: "custom-monitoring", Value: "east"}, {Name: "logging", Value: "west"},
+		{Name: "logging", Value: "west"}, {Name: sharedPluginName, Value: "east"},
 	})
 }
 
@@ -490,7 +462,7 @@ func TestRenderSharedStateRejectsInvalidContributions(t *testing.T) {
 func TestRenderSharedStateMonitoringAndDeduplication(t *testing.T) {
 	signals := sharedTestSignals(t)
 	monitoring := pluginConfigAll.DeepCopy()
-	monitoring.Name = "custom-monitoring"
+	monitoring.Name = sharedPluginName
 	monitoring.Spec.Type = uiv1alpha1.TypeMonitoring
 	info, err := createMonitoringPluginInfo(monitoring, "operator", monitoring.Name, "image", []string{"perses-dashboards"}, "health", "perses")
 	assert.NilError(t, err)

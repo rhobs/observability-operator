@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 
-	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -40,25 +38,10 @@ func (rm resourceManager) teardownSharedFrontend(ctx context.Context) error {
 	components = append(components, rbac...)
 	// Preflight all ownership before deregistration; remove traffic before
 	// deleting runtime resources. Conflicting console edits must be retried.
-	for _, name := range sharedTeardownConsoleNames(plan, rm.pluginConf.ResourcesNamespace) {
-		if err := client.IgnoreNotFound(rm.deregisterPluginFromConsole(ctx, name)); err != nil {
-			return err
-		}
+	if err := client.IgnoreNotFound(rm.deregisterPluginFromConsole(ctx, ConsoleNameForType(uiv1alpha1.TypeMonitoring))); err != nil {
+		return err
 	}
 	return rm.applyComponents(ctx, components)
-}
-
-// sharedTeardownConsoleNames reports the registrations that only exist because a
-// shared contributor did. Legacy-routed plugins keep their own registration until
-// their legacy reconciliation removes it.
-func sharedTeardownConsoleNames(plan *sharedPlan, namespace string) []string {
-	names := []string{getBasePluginInfo(namespace, sharedPluginName, "").ConsoleName}
-	for _, signal := range plan.Signals {
-		if signal.Info != nil {
-			names = append(names, signal.Info.ConsoleName)
-		}
-	}
-	return slices.Compact(slices.Sorted(slices.Values(names)))
 }
 
 func (rm resourceManager) liveSharedTeardownPlan(ctx context.Context) (*sharedPlan, error) {
@@ -82,7 +65,7 @@ func (rm resourceManager) liveSharedTeardownPlan(ctx context.Context) (*sharedPl
 
 func (rm resourceManager) sharedFrontendDeleters(ctx context.Context, plan *sharedPlan) ([]reconciler.Reconciler, error) {
 	var components []reconciler.Reconciler
-	for _, object := range sharedFrontendTeardownObjects(plan, rm.pluginConf.ResourcesNamespace) {
+	for _, object := range frontendObjectKeys(rm.pluginConf.ResourcesNamespace, sharedPluginName, sharedConfigMapName, ConsoleNameForType(uiv1alpha1.TypeMonitoring)) {
 		err := rm.apiReader.Get(ctx, client.ObjectKeyFromObject(object), object)
 		if apierrors.IsNotFound(err) {
 			continue
@@ -136,23 +119,4 @@ func (rm resourceManager) checkWithdrawnSharedOwner(ctx context.Context, owner m
 		}
 	}
 	return fmt.Errorf("shared teardown blocked by live UIPlugin %s (UID %s)", plugin.Name, plugin.UID)
-}
-
-// sharedFrontendTeardownObjects inventories the shared names plus every contributor's
-// legacy frontend candidates. Backend identities are excluded per contributor, so a
-// CR named after a backend workload never makes that workload deletable.
-func sharedFrontendTeardownObjects(plan *sharedPlan, namespace string) []client.Object {
-	info := getBasePluginInfo(namespace, sharedPluginName, "")
-	info.ConfigMap = &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: sharedConfigMapName, Namespace: namespace}}
-	candidates := frontendCandidates(sharedSignal{Plugin: &uiv1alpha1.UIPlugin{Spec: uiv1alpha1.UIPluginSpec{Type: uiv1alpha1.TypeMonitoring}}, Info: info})
-	keep := identitySet{}
-	keep.add(fixedBackendObjects(namespace)...)
-	for _, signal := range plan.Signals {
-		if signal.Info == nil {
-			continue
-		}
-		candidates = append(candidates, frontendCandidates(signal)...)
-		keep.add(backendFrontendDependencies(signal)...)
-	}
-	return keep.exclude(candidates)
 }

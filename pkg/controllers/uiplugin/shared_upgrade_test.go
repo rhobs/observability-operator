@@ -176,7 +176,6 @@ func release16Plugin(t *testing.T, name string, pluginType uiv1alpha1.UIPluginTy
 // moves to it under the TroubleshootingPanel alone, and the Logging tenant roles
 // stay controlled by their CR.
 func TestRelease16UpgradeCutover(t *testing.T) {
-	enableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring, uiv1alpha1.TypeLogging, uiv1alpha1.TypeDistributedTracing, uiv1alpha1.TypeTroubleshootingPanel)
 	type crSpec struct {
 		name       string
 		pluginType uiv1alpha1.UIPluginType
@@ -190,7 +189,6 @@ func TestRelease16UpgradeCutover(t *testing.T) {
 		crs  []crSpec
 	}{
 		{"monitoring", []crSpec{monitoring}},
-		{"custom-named monitoring", []crSpec{{"custom", uiv1alpha1.TypeMonitoring}}},
 		{"logging", []crSpec{logging}},
 		{"distributed tracing", []crSpec{tracing}},
 		{"troubleshooting panel", []crSpec{troubleshooting}},
@@ -261,6 +259,52 @@ func TestRelease16UpgradeCutover(t *testing.T) {
 					}
 				}
 			}
+		})
+	}
+}
+
+func TestRelease16WithdrawalDuringRollout(t *testing.T) {
+	for _, mode := range []string{"deleting", "absent", "already collected", "foreign owner", "stale UID"} {
+		t.Run(mode, func(t *testing.T) {
+			monitoring := reconcileTestMonitoring(sharedPluginName)
+			logging := reconcileTestLogging(t, uiv1alpha1.LoggingPluginName)
+			tracing := release16Plugin(t, uiv1alpha1.DistributedTracingPluginName, uiv1alpha1.TypeDistributedTracing)
+			rm := sharedReconcileTestManager(t, monitoring, logging, tracing)
+			seedRelease16(t, rm, []*uiv1alpha1.UIPlugin{monitoring, logging, tracing})
+			before := consolePlugins(t, rm)
+			result, err := liveReconcile(t, rm, monitoring.Name)
+			assert.NilError(t, err)
+			assert.Assert(t, result.RequeueAfter > 0)
+			assert.DeepEqual(t, consolePlugins(t, rm), before)
+
+			assert.NilError(t, rm.apiReader.Get(t.Context(), client.ObjectKeyFromObject(logging), logging))
+			if mode == "deleting" || mode == "stale UID" {
+				logging.Finalizers = []string{finalizerName}
+				assert.NilError(t, rm.k8sClient.Update(t.Context(), logging))
+			}
+			assert.NilError(t, rm.k8sClient.Delete(t.Context(), logging))
+			consoleName := release16ConsoleNames[uiv1alpha1.TypeLogging]
+			legacy := &osv1.ConsolePlugin{}
+			assert.NilError(t, rm.apiReader.Get(t.Context(), client.ObjectKey{Name: consoleName}, legacy))
+			switch mode {
+			case "already collected":
+				assert.NilError(t, rm.k8sClient.Delete(t.Context(), legacy))
+			case "foreign owner":
+				legacy.OwnerReferences = nil
+				assert.NilError(t, rm.k8sClient.Update(t.Context(), legacy))
+			case "stale UID":
+				legacy.OwnerReferences[0].UID = "previous-incarnation"
+				assert.NilError(t, rm.k8sClient.Update(t.Context(), legacy))
+			}
+
+			result, err = liveReconcile(t, rm, logging.Name)
+			assert.NilError(t, err)
+			assert.Assert(t, result.RequeueAfter > 0)
+			if mode != "foreign owner" && mode != "stale UID" {
+				before = slices.DeleteFunc(before, func(name string) bool { return name == consoleName })
+			}
+			assert.DeepEqual(t, consolePlugins(t, rm), before)
+			assert.Assert(t, apierrors.IsNotFound(rm.apiReader.Get(t.Context(), client.ObjectKeyFromObject(logging), logging)))
 		})
 	}
 }

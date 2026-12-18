@@ -136,11 +136,13 @@ old replicas), because `Available` can describe old serving pods.
 
 For every migrated signal, the per-type console name is deregistered before its
 obsolete Deployment, Service, ServiceAccount, ConfigMap, policy, RBAC or
-ConsolePlugin is deleted. Backend identities are excluded per contributor,
-including when a CR is named like a backend workload (`korrel8r`).
+ConsolePlugin is deleted. COO 1.6 already enforced a fixed CR name for each
+type. Monitoring is adopted in place; only obsolete per-type frontend identities
+are cleanup candidates. If a contributor is deleted before rollout, its old
+registration no longer serves an active contributor and can be retired.
 
-- Rationale: deletion order determines whether users see a missing plugin; name
-  overlap must not turn a backend into a frontend candidate.
+- Rationale: deleting an active contributor's frontend before switching its
+  registration leaves the console pointing at a missing plugin.
 - Alternatives: delete first and register after; rejected.
 
 ### Teardown re-lists uncached and is blocked by live ownership
@@ -268,13 +270,9 @@ troubleshootingPanel:
 - **Removing a contributor changes the Deployment spec** → Publication and cleanup
   wait for the next rollout instead of treating `Available` as sufficient. This
   adds latency but prevents mixing old and new contributor sets.
-- **Fixed names are a runtime contract** → A legacy CR named `monitoring` is
-  converted in place with its immutable selector retained; renamed CRs rely on
-  guarded cleanup. Do not rename shared objects without a migration.
-- **Renamed CRs cannot exist today** → The API's CEL rules pin each type to its
-  fixed CR name, so the renamed-CR cutover and its guarded-cleanup tests cover a
-  state admission forbids. They are kept as defense for a future relaxation of
-  that rule; they cannot be validated in a cluster as written.
+- **Fixed names are a runtime contract** → The legacy `monitoring` Deployment
+  is adopted with its immutable selector retained. Relaxing the API's naming
+  rules would require a new migration design.
 - **Top-level HTTP timeout is omitted from the rendered config** → The merged
   plugin then disables the shared server timeout, while per-signal timeouts still
   apply. Decide before shipping a config that depends on a global limit.
@@ -338,7 +336,7 @@ troubleshootingPanel:
    serves them (temporarily the pinned consolidated build).
 2. On a throwaway OpenShift cluster, run
    `docs/design/single-monitoring-plugin-validation-runbook.md`: fresh install,
-   renamed/in-place cutover, pending rollout, disabled/last-contributor teardown,
+   in-place upgrade from COO 1.6, pending rollout, disabled/last-contributor teardown,
    interrupted cutover, Perses admission, marked RBAC retirement and rollback.
 3. Validate the merged plugin runtime contract (flags, config sections, proxy
    aliases) and the per-signal timeout schema with an image containing the
@@ -354,8 +352,6 @@ troubleshootingPanel:
 - Should explicit `nodeSelector: {}` keep suppressing the default selector per CR?
 - Should `NewSharedUpdater` and `NewSharedOwnedUpdater` be consolidated behind one
   documented API?
-- Should the renamed-CR cutover stay in the spec while CEL forbids renamed CRs, or
-  should the CEL rule be relaxed?
 - Should same-type duplicate CRs be rejected by admission (CEL) instead of
   degrading every contributor at render time?
 - Should the merged plugin give COO's deployment its own Redux scope (or match the

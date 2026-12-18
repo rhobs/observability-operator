@@ -47,6 +47,8 @@ SNAP=$HOME/ou1598-snapshots/$(date +%Y%m%d-%H%M%S); mkdir -p "$SNAP"
 oc get clusterversion version -o yaml            >"$SNAP/clusterversion.yaml"
 oc get console.operator.openshift.io cluster -o yaml >"$SNAP/console.yaml"
 oc get consoleplugins -o yaml                    >"$SNAP/consoleplugins.yaml"
+oc get clusterroles,clusterrolebindings -o name | sort >"$SNAP/cluster-rbac.txt"
+oc get roles,rolebindings -n openshift-monitoring -o name | sort >"$SNAP/monitoring-rbac.txt"
 oc get deploy -n openshift-monitoring            >"$SNAP/monitoring-deployments.txt"
 oc get crd | grep -E 'uiplugin|monitoring\.rhobs|observability\.openshift\.io' >"$SNAP/crds.txt"
 oc get csv -A                                    >"$SNAP/csv.txt"
@@ -59,7 +61,8 @@ Record, at minimum:
 
 - `console.spec.plugins` list (expected on a fresh 5.x cluster:
   `["networking-console-plugin","monitoring-plugin"]`).
-- Whether the COO CRDs already exist (they must not).
+- No COO CRDs, operator pods or shared frontend objects. CMO's `monitoring-plugin`
+  exists; it must remain untouched throughout.
 
 ## 1. Install the branch build
 
@@ -68,10 +71,9 @@ make operator          # build
 make deploy            # image + bundle + operator-sdk run bundle into $COO_NAMESPACE
 ```
 
-`make deploy` pushes images; point `IMG`/`BUNDLE_IMG` at a registry the cluster can
-pull from. Running the operator outside the cluster is not supported for this
-validation: the shared path needs the CRDs and the `--openshift.enabled` flag, which
-the bundle sets.
+Use a registry the cluster can pull from. Verify the installed CSV enables
+`--openshift.enabled=true`; community test bundles may need the patch in
+`test/run-e2e-ocp.sh` (§8). Wait for the CSV to succeed and the operator to be ready.
 
 After install:
 
@@ -81,18 +83,18 @@ oc get deploy -n "$NS"
 oc get consoleplugins | grep -c monitoring-console-plugin   # expect 0 until a CR exists
 ```
 
-**Expected:** no `Deployment`, `Service`, `ServiceAccount`, `ConfigMap`,
-`ConsolePlugin` or console registration appears, and `console.spec.plugins` is
-unchanged. The shared controllers do nothing without a `UIPlugin` CR: reconcile is
-event-driven, so an empty cluster produces no writes at all.
+**Expected:** COO CRDs are installed, but no **shared frontend** Deployment,
+Service, ServiceAccount, ConfigMap, ConsolePlugin or registration appears.
+`console.spec.plugins` is unchanged; no reconcile error reports a missing CR.
 
 If this step already changes `console.spec.plugins`, stop and investigate before
 continuing.
 
 ## 2. Scenario matrix
 
-Run these in order, checking the "expect" column against the cluster. Each entry
-lists the state that must be true afterwards, not the mechanism.
+Use a clean branch install for §2.1 and a separate COO 1.6 install for §2.2.
+If a check fails, capture the CR, affected objects and operator logs before
+proceeding. Sections 7 and 8 record what was observed on previous runs.
 
 ### 2.1 Fresh install, canonical name
 
@@ -124,25 +126,38 @@ Expect, in `$NS`:
   the `monitoring` UIPlugin, points at Service `monitoring`, and
   `console.spec.plugins` contains `monitoring-console-plugin`.
 - `oc get uiplugin monitoring -o jsonpath='{range .status.conditions[*]}{.type}={.status} {end}'`
-  shows `Available=True`, `Reconciled=True`.
+  shows `Available=False`, `Reconciled=True` while progressing, then
+  `Available=True`, `Reconciled=True`. Repeated reconciles do not flap conditions.
 - Perses objects (`perses` Deployment/SA, dashboards, global datasource) exist and
-  are owned by the CR.
+  are owned by the CR. Check admission and removal in §2.6.
+- Add the other three signals: all four CRs own the same frontend objects as
+  non-controller owners. There are no duplicate frontends or console entries.
+  Check the actual image (§4), `-features`, `monitoring-config` and plugin logs:
+  only configured, supported sections are emitted, no `monitoring` section, no
+  unknown-field errors. Check `backend` targets `monitoring`, Logging's target is
+  exposed as `loki`, and external proxies retain their targets.
 
-### 2.2 Renamed CR (cutover from a legacy-named frontend)
+### 2.2 In-place upgrade from COO 1.6
 
-Repeat 2.1 with `metadata.name: custom-monitoring` after deleting the `monitoring`
-CR, or start from a cluster where COO previously ran the per-CR path.
+Start with the four per-type frontends running on COO 1.6.0. Record the
+Deployment selectors and UIDs, Service IPs, Console registrations, owners and
+signal settings. Upgrade to the branch bundle with `operator-sdk run
+bundle-upgrade`; §8 records the source revision and OLM flags used.
 
-Expect: the shared `monitoring` Deployment/Service/SA/ConfigMap are created; the
-renamed CR's legacy objects (`custom-monitoring`, `custom-monitoring-sa`, ...) are
-deleted only **after** the shared Deployment is available and the shared plugin is
-registered; no console window where neither plugin is registered. Backend objects
-(Perses, health analyzer) survive.
+- The canonical `monitoring` Deployment retains its UID and selector, the
+  Service its IP, and the ConsolePlugin its registration.
+- Until the shared rollout is current and Available, the active per-type
+  registrations still serve. After publication, they are removed before their
+  obsolete frontend objects. Backends, tenant roles and signal settings survive.
+- On a separate upgrade, delete the Logging CR while rollout is pending. Its
+  obsolete registration must disappear without disturbing any other signal or
+  CMO. This withdrawal case is not part of the recorded §8 cluster run.
 
 ### 2.3 Disabled and last-contributor teardown
 
 ```sh
-oc patch uiplugin monitoring --type=merge -p '{"spec":{"monitoring":{}}}'
+# Leave only Monitoring active, with the configuration from §2.1.
+oc patch uiplugin monitoring --type=json -p='[{"op":"remove","path":"/spec/monitoring"}]'
 ```
 
 Expect: `monitoring-console-plugin` leaves `console.spec.plugins` **before** the
@@ -151,7 +166,8 @@ console registrations are untouched. Re-applying the previous spec restores
 everything (including a fresh rollout).
 
 Then delete the CR entirely and confirm the shared objects are gone and
-`console.spec.plugins` is back to the pre-flight value.
+`console.spec.plugins` is back to the pre-flight value, with no stuck finalizer
+or orphaned frontend objects.
 
 ### 2.4 Placement conflict must not pick a winner
 
@@ -162,15 +178,16 @@ With two shared signals (for example Monitoring and DistributedTracing):
 # CR B: spec.deployment.nodeSelector: {node: b}
 ```
 
-Expect: the live Deployment is retained unchanged (no silent winner), and **both**
-CRs report `Degraded=True` naming the disputed key.
+Expect: the live Deployment is retained unchanged. Both disputing CRs report
+`Degraded=True` naming the key; other contributors are unaffected. Removing the
+conflict reconverges without manual cleanup.
 
 ### 2.5 Interrupted cutover
 
 While the shared Deployment is pending, delete the legacy frontend objects by hand
 (`oc delete deploy <cr-name> -n $NS`) and re-run: the reconciler must not delete
 desired shared objects or backend objects, and must not deregister a plugin it did
-not register.
+not register. Restart the operator mid-rollout and verify the same end state.
 
 ### 2.6 Perses against the real backend
 
@@ -190,16 +207,21 @@ Expect: tracing's ClusterRole/ClusterRoleBinding are rebound to `monitoring-sa`,
 marked `observability.openshift.io/shared-frontend-rbac: <ns>`, and are deleted only
 after the Deployment is fully rolled out (updated + ready, no old replicas). While
 the rollout is pending they stay, because old pods may still be serving with them.
+RBAC still required by a remaining contributor is never removed.
 
 ### 2.8 Rollback
 
 Rollback is manual and not automated:
 
 ```sh
-oc delete uiplugins.observability.openshift.io --all     # let teardown run
-make undeploy
-oc delete crd uiplugins.observability.openshift.io monitoringstacks.monitoring.rhobs ...
+oc delete uiplugins.observability.openshift.io --all
+# Wait for deregistration and frontend teardown before removing the operator.
+make undeploy COO_NAMESPACE="$NS"   # for the `make deploy` install in §1
 ```
+
+For the §8 OLM bundle, use `operator-sdk cleanup cluster-observability-operator
+--namespace "$NS"` instead. Compare remaining CRDs with `$SNAP/crds.txt`; never
+delete CRDs that belonged to another operator before the test.
 
 Expect after rollback: `console.spec.plugins` equals the pre-flight snapshot, no
 `monitoring`/`monitoring-sa`/`monitoring-config`/`monitoring-console-plugin`
@@ -212,11 +234,15 @@ leftover marked RBAC or shared objects indicate a teardown bug — record them.
 SNAP2=$HOME/ou1598-snapshots/after; mkdir -p "$SNAP2"
 oc get console.operator.openshift.io cluster -o yaml >"$SNAP2/console.yaml"
 diff -u "$SNAP/console.yaml" "$SNAP2/console.yaml"
+oc get consoleplugins -o yaml >"$SNAP2/consoleplugins.yaml"
+diff -u "$SNAP/consoleplugins.yaml" "$SNAP2/consoleplugins.yaml"
+oc get clusterroles,clusterrolebindings -o name | sort | diff -u "$SNAP/cluster-rbac.txt" -
+oc get roles,rolebindings -n openshift-monitoring -o name | sort | diff -u "$SNAP/monitoring-rbac.txt" -
 ```
 
-The only acceptable difference after a full teardown is `resourceVersion` /
-`metadata.generation` drift on the Console object. Any leftover plugin name is a
-defect.
+Ignore Console resource-version and generation counters. Registrations,
+ConsolePlugins, cluster RBAC and `openshift-monitoring` RBAC must match the
+snapshot. Record any leftover marked RBAC or shared object as a teardown defect.
 
 ## 4. Image and consolidation status (checked 2026-12-14)
 
@@ -248,13 +274,10 @@ Consequences for validation:
   image; Tracing and TroubleshootingPanel need an image that ships those features.
   Configure tracing or troubleshooting timeouts only with an image that has the
   per-signal timeout schema; unconfigured signals emit no `config.yaml` section.
-- Task 4.7 (per-signal query timeouts) is blocked until an image contains
-  `9e8db10f` (or equivalent merged behavior) and COO is told to use it via
-  `--images=ui-monitoring=...`.
-- A valid empty `monitoring-config` (`{}` or missing file) disables the plugin's
-  shared HTTP server timeout on this plugin line; that is expected behavior, not a
-  COO defect. A missing config file yields a 30s default; a present config with no
-  top-level `timeout` disables the server timeout.
+- For task 8.8, use an image with `9e8db10f` or equivalent. Verify each signal's
+  configured timeout: explicit `0s` means no deadline; omission retains the signal
+  default. A present config without a top-level `timeout` disables the shared
+  HTTP server timeout; a missing file instead yields the 30s default.
 
 Confirm the image the shared frontend runs:
 
@@ -262,148 +285,14 @@ Confirm the image the shared frontend runs:
 oc get deploy monitoring -n "$NS" -o jsonpath='{.spec.template.spec.containers[0].image}'
 ```
 
-## 5. What this runbook does not cover
+## 5. Validation limits
 
-- Image/runtime contract with the merged plugin (OU-1597) and the per-signal query
-  timeouts from `monitoring-plugin` `9e8db10f`; those need an image containing that
-  commit.
-- Logging tenant-role lifetime. Tenant roles stay per-CR by design. Korrel8r
-  follows the TroubleshootingPanel alone (the merged logging feature never calls
-  it): validate that it is owned only by that CR and removed when it is deleted,
-  while a Logging CR keeps the shared frontend.
-- Garbage collection timing: the tests use fake clients and envtest, neither of
-  which runs a GC controller. Verify owner-less shared objects actually disappear.
-- Console rendering with both monitoring plugins loaded, in particular the
-  virtualization perspective, where both declare `observe-virt-perspective`.
-  Needs a browser and a cluster with OpenShift Virtualization.
-
-## 6. Reconciliation checklist (throwaway cluster)
-
-Run this in order. Each item is "observe X; expected Y". If a check fails, stop
-and capture the CR, operator logs and the affected object before changing
-anything else.
-
-### 6.0 Snapshot (done before install)
-
-- [ ] Snapshot dir recorded (`$SNAP`); baseline `console.spec.plugins` noted.
-- [ ] No COO CRDs (`uiplugins.observability.openshift.io`) and no COO operator pods.
-- [ ] `console.spec.plugins` on a fresh 5.0.x cluster: `["networking-console-plugin","monitoring-plugin"]`.
-- [ ] No shared frontend objects: `monitoring` Deployment/Service/SA/ConfigMap,
-      `monitoring-console-plugin` ConsolePlugin.
-- [ ] CMO's `monitoring-plugin` ConsolePlugin exists in `openshift-monitoring` and
-      is CMO-managed; it must never be modified by COO.
-
-### 6.1 Install, before any UIPlugin CR
-
-- [ ] Install this branch's COO via the supported throwaway flow (OLM bundle or
-      `make deploy` with a cluster-reachable registry; do not use `kubectl create
-      -k deploy/` for OpenShift validation).
-- [ ] Operator CSV/containers are ready.
-- [ ] CRDs for `uiplugins.observability.openshift.io` (and rhobs/perses deps) exist.
-- [ ] **No** `monitoring`/`monitoring-sa`/`monitoring-config` objects.
-- [ ] **No** `monitoring-console-plugin` ConsolePlugin.
-- [ ] `console.spec.plugins` is byte-identical to the pre-install snapshot
-      (resourceVersion drift aside).
-- [ ] No events/reconcile errors about missing CRs; empty cluster means no writes.
-
-### 6.2 Monitoring fresh install
-
-The CRD CEL validation pins each signal type to its fixed CR name (`monitoring`,
-`logging`, `troubleshooting-panel`, `distributed-tracing`, see
-`pkg/apis/uiplugin/v1alpha1/types.go`); there is no renamed-CR path for a valid
-CR. Apply one Monitoring CR named `monitoring` with `perses.enabled: true`.
-
-- [ ] Objects appear in `$NS`: Deployment/Service `monitoring`, SA `monitoring-sa`,
-      ConfigMap `monitoring-config`, ConsolePlugin `monitoring-console-plugin`.
-- [ ] While the Deployment is pending (observedGeneration < generation or
-      unavailable replicas), `monitoring-console-plugin` is **not** in
-      `console.spec.plugins`.
-- [ ] After rollout: ConsolePlugin exists, points at Service `monitoring` in
-      `$NS`, port 9443; `console.spec.plugins` contains `monitoring-console-plugin`.
-- [ ] No frontend Deployment/Service/SA/ConfigMap named `monitoring*` other than the
-      shared names above (i.e., no `monitoring-monitoring*` or duplicate frontends).
-- [ ] UIPlugin conditions: `Available=True`, `Reconciled=True`
-      (`oc get uiplugin monitoring -o jsonpath='{range .status.conditions[*]}...'`).
-- [ ] Console has exactly one entry for COO; CMO's `monitoring-plugin` is untouched.
-- [ ] Shared objects carry UIPlugin owner references, not a controller owner;
-      every desired contributor is an owner.
-- [ ] Perses backend: Deployment ready, `PersesDatasource` (global and namespaced)
-      accepted; objects owned by the CR.
-
-### 6.3 Runtime config and logs
-
-- [ ] `monitoring-config` contains only supported sections/flags for the tested
-      image; `config.yaml` parses in the plugin logs (no unmarshal errors).
-- [ ] With stock v1.1.0/Logging-only build: `logging` section (if configured) and
-      no unknown fields; with consolidated OU-1597 image: all configured sections
-      appear (`logging`, `distributedTracing`, `troubleshootingPanel`), and there
-      is no `monitoring` YAML section.
-- [ ] `-features=` args reflect enabled features; no unrelated feature is forced on.
-- [ ] Proxy aliases: shared `backend` points at Service `monitoring`; `loki` retargeting
-      correct for Logging; external proxies (Korrel8r, Perses, Alertmanager) unchanged.
-- [ ] If testing a timeout-capable image: explicit `0s` is emitted as `0s`; omitted
-      `timeout` leaves the signal default; missing top-level `timeout` disables the
-      shared HTTP server timeout. Otherwise mark 4.7 blocked.
-
-### 6.4 Status/condition behavior
-
-- [ ] During rollout: `Available=False`, reason progressing; `Reconciled=True` if apply succeeded.
-- [ ] On render/placement/ownership failure: `Degraded=True` with precise message;
-      previously working shared objects are **retained**, not deleted.
-- [ ] Repeated reconciles do not flap conditions or rewrite `status` every second.
-- [ ] Reconciliation triggered by a deleted CR still recomputes the full shared plan
-      and tears down / updates remaining contributors correctly.
-
-### 6.5 Teardown and re-enable
-
-```sh
-# CR `monitoring` cannot be named otherwise (CEL), so disable all Monitoring
-# features by clearing the sections; an empty section is a valid inactive
-# contributor.
-oc patch uiplugin monitoring --type=json -p='[{"op":"remove","path":"/spec/monitoring/perses"}]'
-```
-
-- [ ] `monitoring-console-plugin` is removed from `console.spec.plugins` **before**
-      shared frontend objects disappear.
-- [ ] UIPlugin `Available=False` (disabled, no shared features).
-- [ ] CMO `monitoring-plugin` remains registered.
-- [ ] Re-applying the previous spec recreates a full rollout and re-registers the plugin.
-- [ ] `oc delete uiplugin monitoring` removes shared objects (via operator/GC)
-      and returns `console.spec.plugins` to baseline.
-- [ ] No stuck finalizer, no orphaned `monitoring*` objects, no leaked marked RBAC.
-
-### 6.6 Placement conflict retention
-
-Requires two shared contributors. With stock v1.1.0 use **Monitoring + Logging**.
-
-- [ ] Contributors set conflicting `spec.deployment.nodeSelector` values for one key.
-- [ ] Live shared Deployment is unchanged (no silent winner).
-- [ ] All contributors to the disputed key report `Degraded=True` naming the key.
-- [ ] Resolving the conflict converges again without manual cleanup.
-
-### 6.7 Marked RBAC retirement / interrupted rollout (advanced)
-
-- [ ] Shared frontend RBAC bound to `monitoring-sa` is marked with
-      `observability.openshift.io/shared-frontend-rbac`.
-- [ ] Marked RBAC is not deleted while the rollout is pending or old pods still serve.
-- [ ] After full rollout and contributor deletion/disable, obsolete marked RBAC is removed.
-- [ ] If Contributor A and B share RBAC, removing one does not remove RBAC still
-      desired by the other.
-
-### 6.8 Interrupted cutover
-
-- [ ] While shared Deployment is pending, manually delete a legacy frontend object;
-      operator does not delete desired shared objects/backends, does not deregister
-      a plugin it did not register.
-- [ ] Restarting the operator mid-cutover converges to the same end state.
-
-### 6.9 Rollback and post-run diff
-
-- [ ] `oc delete uiplugins.observability.openshift.io --all`; wait for teardown.
-- [ ] Remove COO via documented undeploy/CRD deletion path.
-- [ ] `console.spec.plugins` matches pre-flight snapshot.
-- [ ] No `monitoring*` objects and no leftover `monitoring-console-plugin`.
-- [ ] Any leftover marked RBAC or shared objects are recorded as teardown bugs.
+- Fake clients and envtest do not run garbage collection. On the cluster, delete
+  TroubleshootingPanel while Logging remains: Korrel8r must disappear, but the
+  frontend and Logging tenant roles must survive. Check final GC after §2.3.
+- The pinned image cannot validate per-signal timeouts (§4). Testing console
+  rendering with both plugins, particularly their `observe-virt-perspective`
+  navigation sections, requires a browser and a cluster with OpenShift Virtualization.
 
 ## 7. Validation session 2026-12-14 (OCP 5.0.5, throwaway cluster)
 
@@ -473,7 +362,7 @@ pre-installed, no COO CRDs. Images used:
 
 ### 7.3 Not validated (blocked)
 
-- Task 4.7 per-signal query timeouts (`9e8db10f`) — image does not include
+- Per-signal query timeouts (task 8.8, `9e8db10f`) — image does not include
   `pkg/server/query_config.go`.
 - Logging signal shared deployment — not matrix-enabled at the time of this
   session (all four signals are enabled since 2026-12-17); Logging slot in
@@ -503,7 +392,7 @@ the pre-flight snapshot was taken on the clean cluster. Images:
 
 ### 8.1 Verified working
 
-- **Install (6.1):** CSV Succeeded; no shared object, no
+- **Install (§1):** CSV Succeeded; no shared object, no
   `monitoring-console-plugin`, Console `spec` identical to the snapshot.
 - **Fresh install (2.1):** shared Deployment/Service/SA/ConfigMap and
   `monitoring-network-policy` (9443/9444/9445) created with non-controller owner

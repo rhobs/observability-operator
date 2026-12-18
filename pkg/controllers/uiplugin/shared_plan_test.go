@@ -27,7 +27,6 @@ func planTestMonitoring(name string) *uiv1alpha1.UIPlugin {
 
 func planTestManager(t *testing.T, objects ...client.Object) resourceManager {
 	t.Helper()
-	enableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring, uiv1alpha1.TypeLogging, uiv1alpha1.TypeDistributedTracing, uiv1alpha1.TypeTroubleshootingPanel)
 	scheme := runtime.NewScheme()
 	assert.NilError(t, uiv1alpha1.AddToScheme(scheme))
 	c := fake.NewClientBuilder().WithScheme(scheme).WithStatusSubresource(&uiv1alpha1.UIPlugin{}).WithObjects(objects...).Build()
@@ -81,7 +80,7 @@ func TestPlanSharedReconciliation(t *testing.T) {
 }
 
 func TestSharedPlanLeavesLegacyIndependent(t *testing.T) {
-	monitoring := planTestMonitoring("custom-monitoring")
+	monitoring := planTestMonitoring(sharedPluginName)
 	monitoring.Spec.Monitoring = nil
 	objects := []client.Object{monitoring}
 	for _, pluginType := range []uiv1alpha1.UIPluginType{"Unknown"} {
@@ -102,7 +101,7 @@ func TestSharedPlanLeavesLegacyIndependent(t *testing.T) {
 }
 
 func TestSharedPlanRecomputesAfterDeletion(t *testing.T) {
-	plugin := planTestMonitoring("custom")
+	plugin := planTestMonitoring(sharedPluginName)
 	rm := planTestManager(t, plugin)
 	plan, err := rm.planSharedReconciliation(t.Context())
 	assert.NilError(t, err)
