@@ -52,9 +52,9 @@ import (
 	"github.com/rhobs/observability-operator/pkg/reconciler"
 )
 
-// invalidConfigurationReason is the reason of the event recorded on the admin
+// InvalidConfigurationReason is the reason of the event recorded on the admin
 // ConfigMap when it holds a value which fails validation.
-const invalidConfigurationReason = "InvalidConfiguration"
+const InvalidConfigurationReason = "InvalidConfiguration"
 
 type resourceManager struct {
 	k8sClient client.Client
@@ -143,7 +143,7 @@ func (rm resourceManager) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 		// generated ConfigMap as it is. Reconciliation resumes as soon as the
 		// admin ConfigMap is fixed.
 		logger.Error(invalid, "invalid prometheus-operator configuration, keeping the previous values")
-		rm.recorder.Eventf(admin, nil, corev1.EventTypeWarning, invalidConfigurationReason, "Rendering", "%s", invalid.Error())
+		rm.recorder.Eventf(admin, nil, corev1.EventTypeWarning, InvalidConfigurationReason, "Rendering", "%s", invalid.Error())
 
 		exists, err := rm.envVarsConfigMapExists(ctx)
 		if err != nil {

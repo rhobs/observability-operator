@@ -190,6 +190,41 @@ func TestPrometheusOperatorEnvVarsConfigMap(t *testing.T) {
 		})
 	})
 
+	// invalidConfigEvents returns how many times an InvalidConfiguration event
+	// has been recorded on the admin ConfigMap, by event UID, along with the
+	// note of each event.
+	//
+	// Events outlive the test, so a previous run against the same cluster
+	// leaves some behind and their mere presence proves nothing. Comparing
+	// counts taken before and after the faulty update identifies the new ones
+	// without relying on timestamps, which would be subject to a clock skew
+	// between the test and the cluster. Counting matters because an event
+	// repeated within the aggregation window updates the series of the
+	// existing event instead of recording a new one.
+	invalidConfigEvents := func(ctx context.Context) (map[types.UID]int32, map[types.UID]string, error) {
+		list := &eventsv1.EventList{}
+		if err := f.K8sClient.List(ctx, list, client.InNamespace(f.OperatorNamespace)); err != nil {
+			return nil, nil, err
+		}
+
+		counts := map[types.UID]int32{}
+		notes := map[types.UID]string{}
+		for _, evt := range list.Items {
+			if evt.Reason != operatorconfig.InvalidConfigurationReason ||
+				evt.Regarding.Kind != "ConfigMap" ||
+				evt.Regarding.Name != adminKey.Name {
+				continue
+			}
+			count := int32(1)
+			if evt.Series != nil {
+				count = evt.Series.Count
+			}
+			counts[evt.UID] = count
+			notes[evt.UID] = evt.Note
+		}
+		return counts, notes, nil
+	}
+
 	t.Run("admin values are propagated", func(t *testing.T) {
 		setAdminData(t, map[string]string{
 			operatorconfig.ResourceNamespacesKey:         "ns-a,ns-b",
@@ -207,38 +242,63 @@ func TestPrometheusOperatorEnvVarsConfigMap(t *testing.T) {
 	})
 
 	t.Run("invalid values are rejected and the previous ones kept", func(t *testing.T) {
+		before, _, err := invalidConfigEvents(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+
 		setAdminData(t, map[string]string{
 			// A trailing comma would widen the scope to all namespaces.
 			operatorconfig.ResourceNamespacesKey:         "ns-a,",
 			operatorconfig.WorkloadResourceNamespacesKey: "Not A Namespace",
 		})
 
-		// The generated ConfigMap keeps the last valid values. Sleep so that
-		// an erroneous update has time to happen and be caught.
-		time.Sleep(15 * time.Second)
-		assertEnvVars(t, "ns-a,ns-b", "ns-a")
+		// The admin is told why through an event on their ConfigMap. Waiting
+		// for it is also what makes the assertion below meaningful: it proves
+		// that the operator has processed the faulty ConfigMap, so the values
+		// can't still be the expected ones merely because the operator hasn't
+		// caught up yet.
+		var note string
+		err = wait.PollUntilContextTimeout(ctx, 2*time.Second, framework.DefaultTestTimeout, true, func(ctx context.Context) (bool, error) {
+			after, notes, err := invalidConfigEvents(ctx)
+			if err != nil {
+				return false, err
+			}
+			for uid, count := range after {
+				// A new event has no entry in before, hence a count of 0.
+				if count > before[uid] {
+					note = notes[uid]
+					return true, nil
+				}
+			}
+			return false, nil
+		})
+		if err != nil {
+			t.Fatalf("waiting for a %s event on the %s configmap: %v",
+				operatorconfig.InvalidConfigurationReason, adminKey.Name, err)
+		}
+		t.Logf("event: %s", note)
 
-		// The admin is told why through an event on their ConfigMap.
-		events := &eventsv1.EventList{}
-		if err := f.K8sClient.List(ctx, events, client.InNamespace(f.OperatorNamespace)); err != nil {
+		// The generated ConfigMap still holds the last valid values. Read it
+		// once rather than polling: polling would return as soon as the
+		// values match, which they already do.
+		rendered := &corev1.ConfigMap{}
+		key := types.NamespacedName{Name: operatorconfig.EnvVarsConfigMapName, Namespace: f.OperatorNamespace}
+		if err := f.K8sClient.Get(ctx, key, rendered); err != nil {
 			t.Fatal(err)
 		}
-		found := false
-		for _, evt := range events.Items {
-			if evt.Regarding.Name == adminKey.Name && evt.Reason == "InvalidConfiguration" {
-				found = true
-				t.Logf("event: %s", evt.Note)
-			}
+		want := map[string]string{
+			operatorconfig.ResourceNamespacesKey:         "ns-a,ns-b",
+			operatorconfig.WorkloadResourceNamespacesKey: "ns-a",
 		}
-		if !found {
-			t.Fatalf("no InvalidConfiguration event found for the %s configmap", adminKey.Name)
+		for k, v := range want {
+			if got := rendered.Data[k]; got != v {
+				t.Errorf("%s: got %q, want %q", k, got, v)
+			}
 		}
 
 		// Restore a valid configuration for the subsequent subtests.
-		setAdminData(t, map[string]string{
-			operatorconfig.ResourceNamespacesKey:         "ns-a,ns-b",
-			operatorconfig.WorkloadResourceNamespacesKey: "ns-a",
-		})
+		setAdminData(t, want)
 		assertEnvVars(t, "ns-a,ns-b", "ns-a")
 	})
 

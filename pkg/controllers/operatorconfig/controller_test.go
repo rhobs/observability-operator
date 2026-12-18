@@ -227,7 +227,7 @@ func TestReconcileRejectsInvalidValues(t *testing.T) {
 		require.Equal(t, valid, rendered.Data, "the generated configmap must not change")
 		require.Len(t, recorded, 1)
 		require.Contains(t, recorded[0], corev1.EventTypeWarning)
-		require.Contains(t, recorded[0], invalidConfigurationReason)
+		require.Contains(t, recorded[0], InvalidConfigurationReason)
 		// Both invalid values are reported.
 		require.Contains(t, recorded[0], ResourceNamespacesKey)
 		require.Contains(t, recorded[0], WorkloadResourceNamespacesKey)
