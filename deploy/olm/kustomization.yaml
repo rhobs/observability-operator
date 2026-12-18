@@ -15,7 +15,71 @@ images:
   newName: observability-operator
   newTag: 1.5.7
 
+# Controllers update finalizers on the main resources. COO also creates
+# children and deletes optional Alertmanager and Perses resources.
+# Status subresource writes need no additional grant.
+# Server-side apply uses a named PATCH (including the create check).
+# Changing the owner reference on upgrades also requires delete permission.
 patches:
+- patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --authorize-cr-writes
+    - op: replace
+      path: /spec/template/spec/containers/0/readinessProbe/httpGet/path
+      value: /readyz
+  target:
+    kind: Deployment
+    name: observability-operator
+- patch: |-
+    - op: add
+      path: /rules/-
+      value:
+        apiGroups: [admissionregistration.k8s.io]
+        resources: [validatingadmissionpolicies, validatingadmissionpolicybindings, validatingwebhookconfigurations]
+        resourceNames: [authorize-cr-writes.observability.openshift.io]
+        verbs: [create, delete, get, list, watch, patch]
+    - op: add
+      path: /rules/-
+      value:
+        apiGroups: [authorization.observability.openshift.io]
+        resources: [monitoringstacks, observabilityinstallers]
+        verbs: [update]
+    - op: add
+      path: /rules/-
+      value:
+        apiGroups: [authorization.observability.openshift.io]
+        resources: [alertmanagers, prometheuses, servicemonitors, perses, persesdashboards, persesdatasources]
+        verbs: [create, update]
+    - op: add
+      path: /rules/-
+      value:
+        apiGroups: [authorization.observability.openshift.io]
+        resources: [alertmanagers, perses, persesdashboards, persesdatasources]
+        verbs: [delete]
+  target:
+    kind: ClusterRole
+    name: observability-operator
+- patch: |-
+    - op: add
+      path: /rules/-
+      value:
+        apiGroups: [authorization.observability.openshift.io]
+        resources: [perses]
+        verbs: [update]
+  target:
+    kind: ClusterRole
+    name: perses-operator
+- patch: |-
+    - op: add
+      path: /rules/-
+      value:
+        apiGroups: [authorization.observability.openshift.io]
+        resources: [alertmanagers, prometheuses, prometheusagents, thanosrulers]
+        verbs: [update]
+  target:
+    kind: ClusterRole
+    name: obo-prometheus-operator
 - patch: |-
     apiVersion: apps/v1
     kind: Deployment

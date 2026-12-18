@@ -12,11 +12,14 @@ import (
 	configv1 "github.com/openshift/api/config/v1"
 	operatorv1 "github.com/openshift/api/operator/v1"
 	openshifttls "github.com/openshift/controller-runtime-common/pkg/tls"
+	admissionv1 "k8s.io/api/admissionregistration/v1"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/apiserver/pkg/server/dynamiccertificates"
+	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/record"
@@ -26,6 +29,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
+	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
 	stack "github.com/rhobs/observability-operator/pkg/apis/monitoring/v1alpha1"
 	obsv1alpha1 "github.com/rhobs/observability-operator/pkg/apis/observability/v1alpha1"
@@ -59,7 +63,8 @@ type OpenShiftFeatureGates struct {
 }
 
 type FeatureGates struct {
-	OpenShift OpenShiftFeatureGates `json:"openshift,omitempty"`
+	AuthorizeCRWrites bool                  `json:"authorizeCRWrites,omitempty"`
+	OpenShift         OpenShiftFeatureGates `json:"openshift,omitempty"`
 }
 
 type OperatorConfiguration struct {
@@ -74,6 +79,8 @@ type OperatorConfiguration struct {
 	FeatureGates           FeatureGates
 	ObservabilityInstaller ObservabilityInstallerConfiguration
 	TLSProfile             configv1.TLSProfileSpec
+	// AdmissionProbeNamespace defaults to the installation namespace.
+	AdmissionProbeNamespace string
 	// CancelFunc is called to trigger graceful shutdown (e.g., on TLS profile change).
 	CancelFunc context.CancelFunc
 }
@@ -88,6 +95,12 @@ func WithNamespace(ns string) func(*OperatorConfiguration) {
 	return func(oc *OperatorConfiguration) {
 		oc.Namespace = ns
 		oc.UIPlugins.ResourcesNamespace = ns
+	}
+}
+
+func WithAdmissionProbeNamespace(ns string) func(*OperatorConfiguration) {
+	return func(oc *OperatorConfiguration) {
+		oc.AdmissionProbeNamespace = ns
 	}
 }
 
@@ -166,6 +179,16 @@ func WithTLSProfile(tlsProfile configv1.TLSProfileSpec) func(*OperatorConfigurat
 	}
 }
 
+// Apply the cluster profile independently to each listener. Only the metrics
+// server authenticates clients with certificates.
+func configureOpenShiftTLS(profile configv1.TLSProfileSpec, metrics *tls.Config, opts *webhook.Options) []string {
+	applyProfile, unsupportedCiphers := openshifttls.NewTLSConfigFromProfile(profile)
+	applyProfile(metrics)
+	metrics.ClientAuth = tls.RequireAndVerifyClientCert
+	opts.TLSOpts = append(opts.TLSOpts, applyProfile)
+	return unsupportedCiphers
+}
+
 func New(ctx context.Context, cfg *OperatorConfiguration) (*Operator, error) {
 	restConfig := ctrl.GetConfigOrDie()
 	scheme := NewScheme(cfg)
@@ -174,6 +197,7 @@ func New(ctx context.Context, cfg *OperatorConfiguration) (*Operator, error) {
 	metricsOpts := metricsserver.Options{
 		BindAddress: cfg.MetricsAddr,
 	}
+	webhookOpts := webhook.Options{}
 
 	var (
 		clientCAController    *dynamiccertificates.ConfigMapCAController
@@ -234,16 +258,14 @@ func New(ctx context.Context, cfg *OperatorConfiguration) (*Operator, error) {
 			ctrl.Log.WithName("events").Info(fmt.Sprintf(format, args...))
 		})
 
-		var tlsConfig tls.Config
-		tlsConfigFn, unsupportedCiphers := openshifttls.NewTLSConfigFromProfile(cfg.TLSProfile)
+		var metricsTLS tls.Config
+		unsupportedCiphers := configureOpenShiftTLS(cfg.TLSProfile, &metricsTLS, &webhookOpts)
 		if len(unsupportedCiphers) > 0 {
 			setupLog.Info("Some ciphers from TLS profile are not supported", "ciphers", unsupportedCiphers)
 		}
-		tlsConfigFn(&tlsConfig)
-		tlsConfig.ClientAuth = tls.RequireAndVerifyClientCert
 
 		servingCertController = dynamiccertificates.NewDynamicServingCertificateController(
-			&tlsConfig,
+			&metricsTLS,
 			clientCAController,
 			certKeyProvider,
 			nil,
@@ -310,6 +332,43 @@ func New(ctx context.Context, cfg *OperatorConfiguration) (*Operator, error) {
 		}
 	}
 
+	var registration *crAdmission
+	if cfg.FeatureGates.AuthorizeCRWrites {
+		// Bootstrap before starting any reconcilers. Even configuring a cache
+		// selector for an API missing from discovery prevents manager startup.
+		c, err := client.New(restConfig, client.Options{Scheme: scheme})
+		if err != nil {
+			return nil, err
+		}
+		discoveryClient, err := discovery.NewDiscoveryClientForConfig(restConfig)
+		if err != nil {
+			return nil, fmt.Errorf("create CR authorization discovery client: %w", err)
+		}
+		registration = &crAdmission{
+			client:         c,
+			discovery:      discoveryClient,
+			namespace:      cfg.Namespace,
+			probeNamespace: cfg.AdmissionProbeNamespace,
+			openShift:      cfg.FeatureGates.OpenShift.Enabled,
+			cancel:         cfg.CancelFunc,
+		}
+		if _, err := registration.reconcile(ctx, true); err != nil {
+			return nil, fmt.Errorf("bootstrap CR authorization: %w", err)
+		}
+		byName := cache.ByObject{
+			Field: fields.OneTermEqualSelector("metadata.name", authorizationName),
+			Label: labels.Everything(),
+		}
+		cacheOptions.ByObject[&admissionv1.ValidatingWebhookConfiguration{}] = byName
+		if registration.policy {
+			cacheOptions.ByObject[&admissionv1.ValidatingAdmissionPolicy{}] = byName
+			cacheOptions.ByObject[&admissionv1.ValidatingAdmissionPolicyBinding{}] = byName
+		} else {
+			webhookOpts.TLSOpts = append(webhookOpts.TLSOpts, registration.configureTLS)
+		}
+		setupLog.Info("Configured CR write authorization", "validatingAdmissionPolicy", registration.policy)
+	}
+
 	mgr, err := ctrl.NewManager(
 		restConfig,
 		ctrl.Options{
@@ -318,9 +377,16 @@ func New(ctx context.Context, cfg *OperatorConfiguration) (*Operator, error) {
 			HealthProbeBindAddress: cfg.HealthProbeAddr,
 			PprofBindAddress:       "127.0.0.1:8083",
 			Cache:                  cacheOptions,
+			WebhookServer:          webhook.NewServer(webhookOpts),
 		})
 	if err != nil {
 		return nil, fmt.Errorf("unable to create manager: %w", err)
+	}
+
+	if registration != nil {
+		if err := registration.setup(mgr); err != nil {
+			return nil, fmt.Errorf("unable to configure CR authorization: %w", err)
+		}
 	}
 
 	if err := stackctrl.RegisterWithManager(mgr, stackctrl.Options{
@@ -402,7 +468,7 @@ func New(ctx context.Context, cfg *OperatorConfiguration) (*Operator, error) {
 	}
 
 	if cfg.FeatureGates.OpenShift.Enabled {
-		if err := mgr.Add(op.newShutdownCleanupRunnable()); err != nil {
+		if err := mgr.Add(op.newShutdownCleanupRunnable(registration)); err != nil {
 			return nil, fmt.Errorf("unable to add shutdown cleanup runnable: %w", err)
 		}
 	}
@@ -426,10 +492,13 @@ func (o *Operator) Start(ctx context.Context) error {
 	return nil
 }
 
-func (o *Operator) newShutdownCleanupRunnable() manager.Runnable {
+func (o *Operator) newShutdownCleanupRunnable(registration *crAdmission) manager.Runnable {
 	return manager.RunnableFunc(func(ctx context.Context) error {
 		// Block until the manager's context is cancelled (shutdown signal).
 		<-ctx.Done()
+		if registration != nil && registration.migrating.Load() {
+			return nil
+		}
 		o.cleanupUIPluginsFromConsole()
 		return nil
 	})

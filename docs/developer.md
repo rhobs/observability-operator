@@ -64,8 +64,8 @@ make tools
 # Install additional packages (any system packages)
 ./hack/setup-e2e-env.sh curl jq tree htop git-lfs
 
-# Use custom versions
-./hack/setup-e2e-env.sh --kind-version v0.23.0 --kind-image kindest/node:v1.25.0
+# Use custom versions (the OLM bundle requires Kubernetes 1.30+ on Kind)
+./hack/setup-e2e-env.sh --kind-version v0.29.0 --kind-image kindest/node:v1.33.1
 ```
 
 See `./hack/setup-e2e-env.sh --help` for all available options.

@@ -1,5 +1,6 @@
 # User Guides
 
+* [Granting write access to COO custom resources](cr-authorization.md)
 * [Using SSA to customize Prometheus](server-side-apply.md)
 * [Federating OpenShift In-Cluster Prometheus](federation.md)
 * [User interface (UI) plugins](observability-ui-plugins.md)

@@ -316,6 +316,15 @@ spec:
           - securitycontextconstraints
           verbs:
           - use
+        - apiGroups:
+          - authorization.observability.openshift.io
+          resources:
+          - alertmanagers
+          - prometheuses
+          - prometheusagents
+          - thanosrulers
+          verbs:
+          - update
         serviceAccountName: obo-prometheus-operator
       - rules:
         - apiGroups:
@@ -769,6 +778,49 @@ spec:
           - get
           - list
           - watch
+        - apiGroups:
+          - admissionregistration.k8s.io
+          resourceNames:
+          - authorize-cr-writes.observability.openshift.io
+          resources:
+          - validatingadmissionpolicies
+          - validatingadmissionpolicybindings
+          - validatingwebhookconfigurations
+          verbs:
+          - create
+          - delete
+          - get
+          - list
+          - watch
+          - patch
+        - apiGroups:
+          - authorization.observability.openshift.io
+          resources:
+          - monitoringstacks
+          - observabilityinstallers
+          verbs:
+          - update
+        - apiGroups:
+          - authorization.observability.openshift.io
+          resources:
+          - alertmanagers
+          - prometheuses
+          - servicemonitors
+          - perses
+          - persesdashboards
+          - persesdatasources
+          verbs:
+          - create
+          - update
+        - apiGroups:
+          - authorization.observability.openshift.io
+          resources:
+          - alertmanagers
+          - perses
+          - persesdashboards
+          - persesdatasources
+          verbs:
+          - delete
         serviceAccountName: observability-operator-sa
       - rules:
         - apiGroups:
@@ -929,6 +981,12 @@ spec:
           - get
           - list
           - watch
+        - apiGroups:
+          - authorization.observability.openshift.io
+          resources:
+          - perses
+          verbs:
+          - update
         serviceAccountName: perses-operator
       deployments:
       - label:
@@ -1108,6 +1166,7 @@ spec:
               containers:
               - args:
                 - --namespace=$(NAMESPACE)
+                - --authorize-cr-writes
                 - --images=alertmanager=$(RELATED_IMAGE_ALERTMANAGER)
                 - --images=prometheus=$(RELATED_IMAGE_PROMETHEUS)
                 - --images=thanos=$(RELATED_IMAGE_THANOS)
@@ -1180,7 +1239,7 @@ spec:
                 name: operator
                 readinessProbe:
                   httpGet:
-                    path: /healthz
+                    path: /readyz
                     port: 8081
                 resources:
                   limits:

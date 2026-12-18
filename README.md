@@ -15,6 +15,10 @@ Once the operator is installed, you can follow-up with the [User Guides](docs/us
 
 ### OpenShift
 
+On OpenShift 4.16 and earlier, install the Red Hat Cluster Observability
+Operator from OperatorHub. Its bundle enables the [service-ca webhook](docs/user-guides/cr-authorization.md#admission-policy-and-webhook-fallback)
+required on these releases. The development catalog below requires Kubernetes 1.30+.
+
 Add the Observability Operator Catalog as shown below.
 
 ```
@@ -53,9 +57,9 @@ oc delete crds "$(oc api-resources --api-group=monitoring.rhobs -o name)"
 
 ### Kubernetes
 
-As mentioned above, Observability Operator requires Operator Lifecycle Manager
-(OLM) to be running in cluster, so installing OLM is the first step to getting
-the Observability Operator running on k8s.
+On plain Kubernetes, the OLM bundle requires Kubernetes 1.30 or later with
+[`ValidatingAdmissionPolicy` enforcement](docs/user-guides/cr-authorization.md#admission-policy-and-webhook-fallback)
+enabled. Install Operator Lifecycle Manager (OLM) before installing the operator.
 
 
 ```
