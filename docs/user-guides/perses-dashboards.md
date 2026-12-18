@@ -40,7 +40,10 @@ kubectl wait --for=condition=Available --timeout=10s uiplugins monitoring
 
 If you open the OpenShift console, you should see the new `Observe > Dashboards (Perses)` menu. Once `PersesDashboard`,  `PersesDatasource`, and `PersesGlobalDatasource` resources are created and the appropriate RBAC permissions are granted, a namespace selector will be available to show dashboards by the namespace(s) where the user has been granted RBAC permissions.
 
-Once the Monitoring UI Plugin is installed with Perses enabled, the Cluster Observability Operator deploys the [Perses Operator](https://github.com/rhobs/perses-operator), which is responsible for managing Perses dashboards and datasources. The COO also installs the `PersesDashboard`, `PersesDatasource` and `PersesGlobalDatasource` Custom Resources Definitions (CRDs). These CRDs are namespaced-scoped which allows to setup RBAC policies for them using the standard Kubernetes RBAC model.
+Once the Monitoring UI Plugin is installed with Perses enabled, the Cluster Observability Operator deploys the [Perses Operator](https://github.com/rhobs/perses-operator), which manages Perses dashboards and datasources. `PersesDashboard` and `PersesDatasource` are namespaced. `PersesGlobalDatasource` is cluster-scoped.
+
+> [!IMPORTANT]
+> The bundled `persesdashboard-editor-role` and `persesdatasource-editor-role` alone no longer allow users to create, update, or patch dashboards and datasources. Before applying the examples below, see [Restore write access for Perses editors](cr-authorization.md#restore-write-access-for-perses-editors).
 
 ### Deploying a dashboard for platform metrics
 
@@ -252,13 +255,17 @@ More examples can be found in the [community dashboards repository](https://gith
 
 ## RBAC permissions
 
-The Perses operator creates the following `ClusterRole`s for datasources and dashboards:
+The bundle creates the following `ClusterRole`s for datasources and dashboards:
 - `persesdashboard-editor-role`
 - `persesdashboard-viewer-role`
 - `persesdatasource-editor-role`
 - `persesdatasource-viewer-role`
 - `persesglobaldatasource-editor-role`
 - `persesglobaldatasource-viewer-role`
+
+Dashboard and datasource editors retain read and delete access. To create or
+modify these resources, they also need a [write grant in the target namespace](cr-authorization.md#restore-write-access-for-perses-editors).
+Viewer roles and `persesglobaldatasource-editor-role` are unaffected.
 
 The following `RoleBinding`s illustrate how to allow `user1` to view all dashboards in the `my-namespace` namespace:
 
