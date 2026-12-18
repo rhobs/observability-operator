@@ -202,10 +202,15 @@ func TestLivePlacementConflictRetainsDeployment(t *testing.T) {
 	assert.NilError(t, err)
 	assert.DeepEqual(t, after.Spec, before.Spec)
 	assert.Equal(t, after.UID, before.UID)
+	assert.DeepEqual(t, after.OwnerReferences, []metav1.OwnerReference{
+		{APIVersion: uiv1alpha1.GroupVersion.String(), Kind: "UIPlugin", Name: tracing.Name, UID: tracing.UID},
+		{APIVersion: uiv1alpha1.GroupVersion.String(), Kind: "UIPlugin", Name: monitoring.Name, UID: monitoring.UID},
+	})
+	wantAvailable := map[string]bool{monitoring.Name: true, tracing.Name: false}
 	for _, plugin := range []*uiv1alpha1.UIPlugin{monitoring, tracing} {
 		assert.NilError(t, rm.apiReader.Get(t.Context(), client.ObjectKeyFromObject(plugin), plugin))
 		assert.Assert(t, meta.IsStatusConditionTrue(plugin.Status.Conditions, string(uiv1alpha1.DegradedCondition)))
-		assert.Assert(t, meta.IsStatusConditionTrue(plugin.Status.Conditions, string(uiv1alpha1.AvailableCondition)))
+		assert.Equal(t, meta.IsStatusConditionTrue(plugin.Status.Conditions, string(uiv1alpha1.AvailableCondition)), wantAvailable[plugin.Name])
 	}
 }
 

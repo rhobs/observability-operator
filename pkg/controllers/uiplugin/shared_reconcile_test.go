@@ -108,7 +108,15 @@ func applyWithDeploymentGeneration(ctx context.Context, c client.WithWatch, conf
 		}
 	}
 	// The fake zeroes custom wrappers; its built-in unstructured wrapper is safe.
-	if err := c.Apply(ctx, client.ApplyConfigurationFromUnstructured(object), opts...); err != nil {
+	wire := client.ApplyConfigurationFromUnstructured(object)
+	if err := c.Apply(ctx, wire, opts...); err != nil {
+		return err
+	}
+	response, err := json.Marshal(wire)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(response, config); err != nil {
 		return err
 	}
 	if object.GetKind() != "Deployment" {
@@ -132,13 +140,33 @@ func reconcileTestPlan(t *testing.T, rm resourceManager) (bool, error) {
 	return rm.reconcileSharedPlan(t.Context(), plan)
 }
 
+// rolloutSharedStatus simulates a completed rollout of the live Deployment: current
+// observed generation, the desired replicas updated, ready and available.
+func rolloutSharedStatus(deployment *appsv1.Deployment) appsv1.DeploymentStatus {
+	replicas := int32(1)
+	if deployment.Spec.Replicas != nil {
+		replicas = *deployment.Spec.Replicas
+	}
+	return appsv1.DeploymentStatus{ObservedGeneration: deployment.Generation, Replicas: replicas, ReadyReplicas: replicas, UpdatedReplicas: replicas, AvailableReplicas: replicas,
+		Conditions: []appsv1.DeploymentCondition{{Type: appsv1.DeploymentAvailable, Status: corev1.ConditionTrue}}}
+}
+
+// availableCondition reads the Available condition reported by a contributor.
+func availableCondition(t *testing.T, rm resourceManager, name string) metav1.Condition {
+	t.Helper()
+	current := &uiv1alpha1.UIPlugin{}
+	assert.NilError(t, rm.apiReader.Get(t.Context(), client.ObjectKey{Name: name}, current))
+	condition := meta.FindStatusCondition(current.Status.Conditions, string(uiv1alpha1.AvailableCondition))
+	assert.Assert(t, condition != nil, "Available condition missing on %s", name)
+	return *condition
+}
+
 func markSharedAvailable(t *testing.T, rm resourceManager) {
 	t.Helper()
 	deployment, err := rm.getSharedDeployment(t.Context())
 	assert.NilError(t, err)
 	assert.Assert(t, deployment != nil)
-	deployment.Status = appsv1.DeploymentStatus{ObservedGeneration: deployment.Generation, Replicas: 1, ReadyReplicas: 1, UpdatedReplicas: 1, AvailableReplicas: 1,
-		Conditions: []appsv1.DeploymentCondition{{Type: appsv1.DeploymentAvailable, Status: corev1.ConditionTrue}}}
+	deployment.Status = rolloutSharedStatus(deployment)
 	assert.NilError(t, rm.k8sClient.Status().Update(t.Context(), deployment))
 }
 
@@ -152,10 +180,13 @@ func TestSharedPublicationWaitsForDeployment(t *testing.T) {
 	console := &operatorv1.Console{}
 	assert.NilError(t, rm.apiReader.Get(t.Context(), client.ObjectKey{Name: "cluster"}, console))
 	assert.DeepEqual(t, console.Spec.Plugins, []string{"logging-view-plugin"})
+	assert.Equal(t, availableCondition(t, rm, sharedPluginName).Status, metav1.ConditionFalse)
+	assert.Equal(t, availableCondition(t, rm, sharedPluginName).Reason, "SharedDeploymentProgressing")
 	markSharedAvailable(t, rm)
 	ready, err = reconcileTestPlan(t, rm)
 	assert.NilError(t, err)
 	assert.Assert(t, ready)
+	assert.Equal(t, availableCondition(t, rm, sharedPluginName).Status, metav1.ConditionTrue)
 	assert.NilError(t, rm.apiReader.Get(t.Context(), client.ObjectKey{Name: "monitoring-console-plugin"}, consolePlugin))
 	assert.Equal(t, consolePlugin.Spec.Backend.Service.Name, sharedPluginName)
 	assert.NilError(t, rm.apiReader.Get(t.Context(), client.ObjectKey{Name: "cluster"}, console))
@@ -168,7 +199,9 @@ func TestSharedPublicationWaitsForDeployment(t *testing.T) {
 func TestSharedTakeoverPreservesSelectorsAndRejectsStaleAvailability(t *testing.T) {
 	plugin := reconcileTestMonitoring(sharedPluginName)
 	rm := sharedReconcileTestManager(t, plugin)
-	live := newDeployment(*getBasePluginInfo("operator", sharedPluginName, "old-image"), "operator", nil)
+	liveInfo := getBasePluginInfo("operator", sharedPluginName, "old-image")
+	liveInfo.ExtraArgs = append(liveInfo.ExtraArgs, "-features=overview")
+	live := newDeployment(*liveInfo, "operator", nil)
 	live.Spec.Selector = &metav1.LabelSelector{MatchLabels: map[string]string{"legacy": "stable"}}
 	live.Spec.Template.Labels = map[string]string{"legacy": "stable", "app.kubernetes.io/part-of": "old-value"}
 	live.Generation = 5

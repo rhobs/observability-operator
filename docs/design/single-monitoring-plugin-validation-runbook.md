@@ -187,7 +187,9 @@ conflict reconverges without manual cleanup.
 While the shared Deployment is pending, delete the legacy frontend objects by hand
 (`oc delete deploy <cr-name> -n $NS`) and re-run: the reconciler must not delete
 desired shared objects or backend objects, and must not deregister a plugin it did
-not register. Restart the operator mid-rollout and verify the same end state.
+not register. Watch `console.spec.plugins` across an operator restart mid-rollout:
+an already registered `monitoring-console-plugin` must stay registered, not
+merely reappear after the new operator starts.
 
 ### 2.6 Perses against the real backend
 
@@ -211,10 +213,21 @@ RBAC still required by a remaining contributor is never removed.
 
 ### 2.8 Rollback
 
-Rollback is manual and not automated:
+Back up all UIPlugins **before deletion**. Use a new backup file; keep it outside
+the repo. Check that the saved list contains every expected name and full spec.
+Do not proceed if export or verification fails.
 
 ```sh
-oc delete uiplugins.observability.openshift.io --all
+oc get uiplugins.observability.openshift.io -o json >"$SNAP/pre-rollback.json" &&
+  jq '{apiVersion:"v1", kind:"List", items:[.items[] |
+    {apiVersion, kind, metadata:(.metadata | {name, labels, annotations} |
+      with_entries(select(.value != null))), spec}]}' \
+    "$SNAP/pre-rollback.json" >"$SNAP/uiplugins-to-restore.json"
+jq '.items[] | {name:.metadata.name, spec}' "$SNAP/uiplugins-to-restore.json"
+```
+
+```sh
+oc delete -f "$SNAP/uiplugins-to-restore.json"
 # Wait for deregistration and frontend teardown before removing the operator.
 make undeploy COO_NAMESPACE="$NS"   # for the `make deploy` install in §1
 ```
@@ -223,10 +236,10 @@ For the §8 OLM bundle, use `operator-sdk cleanup cluster-observability-operator
 --namespace "$NS"` instead. Compare remaining CRDs with `$SNAP/crds.txt`; never
 delete CRDs that belonged to another operator before the test.
 
-Expect after rollback: `console.spec.plugins` equals the pre-flight snapshot, no
-`monitoring`/`monitoring-sa`/`monitoring-config`/`monitoring-console-plugin`
-objects, and a previous COO version can re-create per-type CRs as before. Any
-leftover marked RBAC or shared objects indicate a teardown bug — record them.
+Before restoring, run the §3 diff and check that no shared frontend or marked
+RBAC remains. Install the previous COO version, wait for its CSV to succeed, and run
+`oc apply -f "$SNAP/uiplugins-to-restore.json"`. Verify that it recreates the
+per-type frontends and registrations with the saved signal settings.
 
 ## 3. Post-run diff
 
@@ -283,6 +296,47 @@ Confirm the image the shared frontend runs:
 
 ```sh
 oc get deploy monitoring -n "$NS" -o jsonpath='{.spec.template.spec.containers[0].image}'
+```
+
+### 4.1 Request a build for task 8.8
+
+`ui-monitoring` is the COO image key. Request **`monitoring-console-plugin`**,
+not the CMO payload image `monitoring-plugin`. The [Prow config](https://github.com/openshift/release/blob/main/ci-operator/config/openshift/monitoring-plugin/openshift-monitoring-plugin-main.yaml)
+builds both; a passing CI image job does not publish a COO release.
+
+- **Upstream Quay image for the operator default:** Ask the Observability UI Team
+  (`team-observability-ui@redhat.com`) in
+  [`#forum-cluster-observability-operator`](https://github.com/openshift/monitoring-plugin/blob/main/CONTRIBUTING.md#getting-help)
+  for a versioned `quay.io/openshift-observability-ui/monitoring-console-plugin`
+  pullspec, its manifest digest, and its source commit. The team's
+  [Release Process wiki](https://github.com/observability-ui/development-tools/wiki/Release-Process)
+  links the internal COO release procedure.
+- **Red Hat product build:** Confirm the intended COO release stream before requesting
+  a build. For example, the [COO 1.6 ART image definition](https://github.com/openshift-eng/ocp-build-data/blob/coo-1.6/images/monitoring-console-plugin.yml)
+  selects `release-coo-ocp-4.22` and `Dockerfile.art-coo`, names
+  `team-monitoring@redhat.com` as component owner, and delivers
+  `registry.redhat.io/cluster-observability-operator/monitoring-console-plugin-rhel9`.
+  For routing, [ART-24880](https://redhat.atlassian.net/browse/ART-24880) lists
+  `gbernal` and `spasquie` as ART COO tenant maintainers;
+  [ART-23375](https://redhat.atlassian.net/browse/ART-23375) lists
+  `#wg-coo-art-migration`. ART replaces the upstream reference when building
+  the downstream bundle; the two registries need not have the same digest.
+
+Give both teams the required source changes: the
+[troubleshooting merge](https://github.com/openshift/monitoring-plugin/pull/1390),
+[tracing merge](https://github.com/openshift/monitoring-plugin/pull/1410), and
+the per-signal timeout schema (`9e8db10f` or equivalent). Rebuilding unchanged
+source does not add missing fields. Validate the resulting digest with §4 before
+replacing the pin.
+
+For a **test image only**, run the following from a monitoring-plugin checkout
+that contains all three changes. The [Makefile](https://github.com/openshift/monitoring-plugin/blob/main/Makefile)
+selects `Dockerfile.mcp`; the [build script](https://github.com/openshift/monitoring-plugin/blob/main/scripts/build-image.sh)
+builds `linux/amd64`. Set `PUSH=1` to publish to a Quay namespace you can write.
+
+```sh
+REGISTRY_ORG=my-quay-namespace TAG="ou-1598-$(git rev-parse --short HEAD)" \
+  INTERACTIVE=0 PUSH=0 make build-mcp-image
 ```
 
 ## 5. Validation limits
@@ -453,11 +507,12 @@ the pre-flight snapshot was taken on the clean cluster. Images:
 
 ### 8.2 Findings
 
-- Every operator stop deregisters the shared plugin for a few seconds
-  (shutdown-cleanup runnable from #1084); see `design.md` risks.
-- The same runnable fails on a real OLM uninstall: OLM removes the operator's
-  RBAC together with the CSV, so the cleanup logs `failed to list UIPlugins
-  during shutdown cleanup` (forbidden) and `monitoring-console-plugin` stays in
+- In this build, every operator stop deregistered the shared plugin for a few
+  seconds. The shutdown-cleanup runnable has since been removed; use §2.5 to
+  validate registration across restarts.
+- The same runnable failed on OLM uninstall: OLM removed the operator's
+  RBAC together with the CSV, so the cleanup logged `failed to list UIPlugins
+  during shutdown cleanup` (forbidden) and `monitoring-console-plugin` stayed in
   `console.spec.plugins` after the CR and its ConsolePlugin are gone.
   `TestUIPluginUninstallCleanup` passes because it checks only the cascade
   deletion. Not specific to this change; see `design.md` risks.

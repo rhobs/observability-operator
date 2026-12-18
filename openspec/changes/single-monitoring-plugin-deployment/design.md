@@ -73,7 +73,7 @@ Render outcomes are part of the contract:
 |---|---|
 | `(nil, nil)` | No effective contributor; teardown rules apply. |
 | `(state, nil)` | Apply the state. |
-| `(state, placement conflicts)` | Apply everything except the Deployment, which keeps its live spec. Publication and obsolete-frontend retirement wait, because the retained Deployment may not serve the current contributor set. |
+| `(state, placement conflicts)` | Keep the existing Deployment spec and refresh only its owners; do not create a Deployment. Publication and obsolete-frontend retirement wait because the retained Deployment may not serve every contributor. |
 | `(nil, errors)` | Cannot merge; keep the last known good shared runtime. |
 
 ### Derive the plan from all CRs on every event
@@ -194,11 +194,12 @@ ownership and the shared path stays out.
 
 A pure status calculation produces `Available`, `Reconciled` and `Degraded` from
 the shared observation; a status writer preserves unrelated conditions and skips
-unchanged writes. Availability requires an Available Deployment condition,
-available replicas, a matching observed generation and no deletion timestamp.
+unchanged writes. `Available` requires evidence that the serving Deployment
+includes the CR's signal. A placement conflict can therefore leave Monitoring
+available while a newly requested DistributedTracing signal is not yet served.
 
-- Rationale: all contributors observe the same shared runtime, so their status
-  must agree without duplicating logic.
+- Rationale: contributors share the same Deployment observation, but its
+  last working configuration may serve only a subset of them.
 - Alternative: compute status independently per CR; rejected because divergent
   observations are the failure mode being fixed.
 
@@ -298,16 +299,10 @@ troubleshootingPanel:
   `updater failed to apply` (`the object has been modified`) or `shared RBAC
   retirement requires the current contributor snapshot` while names are reserved
   or contributor versions move; the next reconcile converges. Not user-visible.
-- **Operator restarts briefly deregister the shared plugin** → The
-  shutdown-cleanup runnable in `pkg/operator/operator.go` (from #1084, not part of
-  this change) removes every UIPlugin console name from the Console on any
-  operator stop, so a restart or upgrade drops `monitoring-console-plugin` for the
-  few seconds until the new pod re-registers it. That contradicts "deregistered
-  only when the last effective contributor is gone"; the legacy path has the same
-  behavior for every per-type plugin. On a real OLM uninstall it does not even
-  work: OLM removes the operator's RBAC with the CSV, the cleanup's list is
-  forbidden, and the registration outlives the plugin. Changing it means deciding
-  how operator uninstall cleans up the Console instead.
+- **Manager cancellation does not distinguish uninstall from restart** → It
+  leaves Console registrations untouched. Delete the UIPlugin CRs and wait for
+  deregistration before uninstalling COO; garbage collection alone cannot remove
+  a name from `console.spec.plugins`.
 - **The cluster monitoring plugin and COO's plugin share frontend state** → On
   OpenShift 5.x, CMO runs the same merged plugin as `monitoring-plugin`
   (`openshift-monitoring`) with `alerting,legacy-dashboards,targets,metrics`;
@@ -343,9 +338,12 @@ troubleshootingPanel:
    monitoring-plugin change.
 4. Run the shared-frontend E2E scenarios (`test/e2e/uiplugin_shared_test.go`) on
    an OpenShift cluster.
-5. Rollback is manual: delete all `UIPlugin` CRs so teardown runs, remove COO, and
-   reinstall the previous version, which recreates per-type resources from CRs.
-   Any leftover shared or marked object indicates a teardown defect.
+5. Before rollback, export all `UIPlugin` CRs as restorable manifests and verify
+   that the backup contains every CR's name, type and full spec (runbook §2.8).
+   Delete the backed-up CRs while COO is running. Wait for Console deregistration
+   and shared teardown before uninstalling COO. Install the previous version and
+   reapply the saved CRs; verify that their per-type resources and registrations
+   return with the saved settings.
 
 ## Open Questions
 

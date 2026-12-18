@@ -121,7 +121,7 @@ func (rm resourceManager) retiredSharedRBACOwners(ctx context.Context, object cl
 		if err != nil {
 			return nil, err
 		}
-		if reconciler.CheckSharedOwners(object, owners) == nil {
+		if reconciler.CheckSharedOwners(ctx, object, owners, nil) == nil {
 			return object.GetOwnerReferences(), nil
 		}
 	}

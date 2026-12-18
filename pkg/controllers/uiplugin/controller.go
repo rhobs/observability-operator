@@ -22,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -211,10 +212,10 @@ func (rm resourceManager) reconcileRequestedUIPlugin(ctx context.Context, req ct
 		// The obsolete finalizer must not block GC while a new sole owner
 		// waits for shared resource names to become available.
 		if !plugin.DeletionTimestamp.IsZero() {
-			return ctrl.Result{}, errors.Join(
-				rm.retireWithdrawnRegistration(ctx, plugin.Name, plugin.UID),
-				rm.removeLegacyFinalizer(ctx, plugin),
-			)
+			if err := rm.retireWithdrawnRegistration(ctx, plugin.Name, plugin.UID); err != nil {
+				return ctrl.Result{}, err
+			}
+			return ctrl.Result{}, rm.removeLegacyFinalizer(ctx, plugin)
 		}
 		return ctrl.Result{}, nil
 	}
@@ -245,8 +246,10 @@ func (rm resourceManager) reconcileRequestedUIPlugin(ctx context.Context, req ct
 }
 
 func (rm resourceManager) reconcileLegacyDeletion(ctx context.Context, plugin *uiv1alpha1.UIPlugin) error {
-	if err := rm.deregisterPluginFromConsole(ctx, pluginTypeToConsoleName[plugin.Spec.Type]); err != nil {
-		rm.logger.WithValues("plugin", plugin.Name).V(3).Info("best-effort console deregistration failed during deletion", "error", err)
+	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		return client.IgnoreNotFound(rm.deregisterPluginFromConsole(ctx, pluginTypeToConsoleName[plugin.Spec.Type]))
+	}); err != nil {
+		return err
 	}
 	return rm.removeLegacyFinalizer(ctx, plugin)
 }

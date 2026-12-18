@@ -88,7 +88,7 @@ func TestSharedUpdaterResourceLifecycle(t *testing.T) {
 					}
 					desired.SetOwnerReferences(append([]metav1.OwnerReference(nil), owners...))
 					original := desired.DeepCopyObject()
-					r := NewSharedOwnedUpdater(desired, "monitoring", base)
+					r := NewSharedOwnedUpdater(desired, "monitoring", base, nil)
 					require.NoError(t, r.Reconcile(t.Context(), base, scheme))
 					require.NoError(t, r.Reconcile(t.Context(), base, scheme))
 					current := resource.DeepCopyObject().(client.Object)
@@ -116,6 +116,61 @@ func TestSharedUpdaterResourceLifecycle(t *testing.T) {
 					}
 					require.Equal(t, original, desired)
 				}
+			})
+		}
+	}
+}
+
+func TestSharedOwnedUpdaterRetriesManagedFieldsUpgrade(t *testing.T) {
+	scheme, _ := sharedUpdaterTestClient(t)
+	base := fake.NewClientBuilder().WithScheme(scheme).WithReturnManagedFields().Build()
+	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "frontend", Namespace: "operator", UID: "frontend", OwnerReferences: sharedUpdaterOwners()}, Data: map[string]string{"obsolete": "old"}}
+	require.NoError(t, base.Create(t.Context(), cm.DeepCopy(), client.FieldOwner(fieldManager)))
+	cm.Data = map[string]string{"config": "new"}
+	updater := NewSharedOwnedUpdater(cm, "monitoring", base, nil)
+	conflict := apierrors.NewConflict(schema.GroupResource{Resource: "configmaps"}, cm.Name, errors.New("concurrent write"))
+	interrupted := interceptor.NewClient(base, interceptor.Funcs{
+		Patch: func(context.Context, client.WithWatch, client.Object, client.Patch, ...client.PatchOption) error {
+			return conflict
+		},
+	})
+	require.ErrorIs(t, updater.Reconcile(t.Context(), interrupted, scheme), conflict)
+
+	c := interceptor.NewClient(base, interceptor.Funcs{Apply: fakeUnstructuredApply})
+	require.NoError(t, updater.Reconcile(t.Context(), c, scheme))
+	current := &corev1.ConfigMap{}
+	require.NoError(t, base.Get(t.Context(), client.ObjectKeyFromObject(cm), current))
+	require.Equal(t, cm.Data, current.Data)
+	requireNoUpdateOwnership(t, current)
+}
+
+func TestOwnedApplyRejectsAdmissionChanges(t *testing.T) {
+	for _, path := range []string{"shared", "network policy"} {
+		for _, change := range []string{"omitted", "added"} {
+			t.Run(path+"/"+change, func(t *testing.T) {
+				scheme, owner, policy := networkPolicyTestObjects(t)
+				base := networkPolicyTestClient(t, scheme)
+				var updater Reconciler
+				if path == "shared" {
+					policy.OwnerReferences = sharedUpdaterOwners()
+					updater = NewSharedOwnedUpdater(policy, "monitoring", base, nil)
+				} else {
+					updater = NewNetworkPolicyUpdater(policy, owner, base)
+				}
+				c := interceptor.NewClient(base, interceptor.Funcs{
+					Apply: func(ctx context.Context, c client.WithWatch, config runtime.ApplyConfiguration, opts ...client.ApplyOption) error {
+						applied := decodeAppliedNetworkPolicy(t, config)
+						if change == "omitted" {
+							applied.OwnerReferences = nil
+						} else {
+							applied.OwnerReferences = append(applied.OwnerReferences, metav1.OwnerReference{APIVersion: "v1", Kind: "Namespace", Name: "foreign", UID: "foreign"})
+						}
+						response, err := json.Marshal(applied)
+						require.NoError(t, err)
+						return json.Unmarshal(response, config)
+					},
+				})
+				require.ErrorContains(t, updater.Reconcile(t.Context(), c, scheme), "ownership conflict after apply")
 			})
 		}
 	}
@@ -153,7 +208,7 @@ func TestSharedUpdaterRejectsOwnershipCollisions(t *testing.T) {
 				return nil
 			},
 		})
-		err := NewSharedOwnedUpdater(desired, "monitoring", base).Reconcile(t.Context(), c, scheme)
+		err := NewSharedOwnedUpdater(desired, "monitoring", base, nil).Reconcile(t.Context(), c, scheme)
 		require.ErrorContains(t, err, "ownership conflict")
 	}
 }
@@ -201,7 +256,7 @@ func TestSharedUpdaterWriteGuards(t *testing.T) {
 					return c.Apply(ctx, config, opts...)
 				},
 			})
-			err := NewSharedOwnedUpdater(desired, "monitoring", base).Reconcile(t.Context(), c, scheme)
+			err := NewSharedOwnedUpdater(desired, "monitoring", base, nil).Reconcile(t.Context(), c, scheme)
 			require.Error(t, err)
 			current := &corev1.ConfigMap{}
 			getErr := base.Get(t.Context(), client.ObjectKeyFromObject(desired), current)
@@ -250,21 +305,27 @@ func sharedUpdaterTestClient(t *testing.T) (*runtime.Scheme, client.WithWatch) {
 			}
 			return c.Create(ctx, object, opts...)
 		},
-		Apply: func(ctx context.Context, c client.WithWatch, config runtime.ApplyConfiguration, opts ...client.ApplyOption) error {
-			// The fake client zeroes custom wrappers before decoding the SSA
-			// response. Its built-in unstructured wrapper has special handling.
-			raw, err := json.Marshal(config)
-			if err != nil {
-				return err
-			}
-			object := &unstructured.Unstructured{}
-			if err := json.Unmarshal(raw, object); err != nil {
-				return err
-			}
-			return c.Apply(ctx, client.ApplyConfigurationFromUnstructured(object), opts...)
-		},
+		Apply: fakeUnstructuredApply,
 	}).Build()
 	return scheme, c
+}
+
+// The fake zeroes custom wrappers. Its unstructured adapter preserves the SSA
+// response, which the REST client would decode back into config.
+func fakeUnstructuredApply(ctx context.Context, c client.WithWatch, config runtime.ApplyConfiguration, opts ...client.ApplyOption) error {
+	raw, err := json.Marshal(config)
+	if err != nil {
+		return err
+	}
+	object := &unstructured.Unstructured{}
+	if err := json.Unmarshal(raw, object); err != nil {
+		return err
+	}
+	wire := client.ApplyConfigurationFromUnstructured(object)
+	if err := c.Apply(ctx, wire, opts...); err != nil {
+		return err
+	}
+	return decodeApplyResponse(wire, config)
 }
 
 func TestSharedUpdaterAPIErrors(t *testing.T) {
@@ -297,7 +358,7 @@ func TestSharedUpdaterAPIErrors(t *testing.T) {
 				}
 			}
 			c := interceptor.NewClient(base, funcs)
-			err := NewSharedOwnedUpdater(desired, "monitoring", c).Reconcile(t.Context(), c, scheme)
+			err := NewSharedOwnedUpdater(desired, "monitoring", c, nil).Reconcile(t.Context(), c, scheme)
 			require.ErrorIs(t, err, failure)
 			require.True(t, apierrors.IsForbidden(err))
 		})
@@ -323,7 +384,7 @@ func TestSharedUpdaterInvalidDesiredOwners(t *testing.T) {
 			scheme, c := sharedUpdaterTestClient(t)
 			desired := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: "frontend", Namespace: "operator", OwnerReferences: sharedUpdaterOwners()}}
 			mutate(desired)
-			err := NewSharedOwnedUpdater(desired, "monitoring", c).Reconcile(t.Context(), c, scheme)
+			err := NewSharedOwnedUpdater(desired, "monitoring", c, nil).Reconcile(t.Context(), c, scheme)
 			require.Error(t, err)
 			require.True(t, apierrors.IsNotFound(c.Get(t.Context(), client.ObjectKeyFromObject(desired), &corev1.ConfigMap{})))
 		})

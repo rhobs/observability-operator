@@ -59,11 +59,15 @@ func release16Fixture(plugin *uiv1alpha1.UIPlugin) release16Objects {
 		}
 		objectMeta := meta(name, namespace)
 		objectMeta.Labels = labels
+		args := []string{"-port=9443", "-features=" + sharedServingFlag(plugin.Spec.Type)}
 		return &appsv1.Deployment{ObjectMeta: objectMeta, Spec: appsv1.DeploymentSpec{
 			Selector: &metav1.LabelSelector{MatchLabels: labels},
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: labels},
-				Spec:       corev1.PodSpec{ServiceAccountName: serviceAccount},
+				Spec: corev1.PodSpec{
+					ServiceAccountName: serviceAccount,
+					Containers:         []corev1.Container{{Args: args}},
+				},
 			},
 		}}
 	}
@@ -144,8 +148,7 @@ func seedRelease16(t *testing.T, rm resourceManager, plugins []*uiv1alpha1.UIPlu
 			assert.NilError(t, controllerutil.SetControllerReference(plugin, object, rm.scheme))
 			assert.NilError(t, rm.k8sClient.Create(t.Context(), object))
 			if deployment, ok := object.(*appsv1.Deployment); ok {
-				deployment.Status = appsv1.DeploymentStatus{ObservedGeneration: deployment.Generation, Replicas: 1, ReadyReplicas: 1, UpdatedReplicas: 1, AvailableReplicas: 1,
-					Conditions: []appsv1.DeploymentCondition{{Type: appsv1.DeploymentAvailable, Status: corev1.ConditionTrue}}}
+				deployment.Status = rolloutSharedStatus(deployment)
 				assert.NilError(t, rm.k8sClient.Status().Update(t.Context(), deployment))
 			}
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -38,10 +39,34 @@ func (rm resourceManager) teardownSharedFrontend(ctx context.Context) error {
 	components = append(components, rbac...)
 	// Preflight all ownership before deregistration; remove traffic before
 	// deleting runtime resources. Conflicting console edits must be retried.
+	if err := rm.checkTeardownSnapshot(ctx, plan); err != nil {
+		return err
+	}
 	if err := client.IgnoreNotFound(rm.deregisterPluginFromConsole(ctx, ConsoleNameForType(uiv1alpha1.TypeMonitoring))); err != nil {
 		return err
 	}
-	return rm.applyComponents(ctx, components)
+	if len(components) != 0 {
+		if err := rm.checkTeardownSnapshot(ctx, plan); err != nil {
+			return err
+		}
+		if err := rm.applyComponents(ctx, components); err != nil {
+			return err
+		}
+	}
+	// CR edits cannot be made atomic with dependent deletes. Invalidate a
+	// raced teardown and retry publication instead of cleaning up backends.
+	return rm.checkTeardownSnapshot(ctx, plan)
+}
+
+func (rm resourceManager) checkTeardownSnapshot(ctx context.Context, plan *sharedPlan) error {
+	fresh, err := rm.liveSharedTeardownPlan(ctx)
+	if err != nil {
+		return err
+	}
+	if fresh == nil || !maps.Equal(sharedPlanVersions(plan), sharedPlanVersions(fresh)) {
+		return errors.New("shared teardown blocked by a changed contributor snapshot")
+	}
+	return nil
 }
 
 func (rm resourceManager) liveSharedTeardownPlan(ctx context.Context) (*sharedPlan, error) {

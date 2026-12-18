@@ -32,7 +32,7 @@ func (rm resourceManager) applySharedKorrel8r(ctx context.Context, plan *sharedP
 	policy := newKorrel8rNetworkPolicy(namespace)
 	policy.Labels = map[string]string{util.PartOfLabel: policy.Name}
 	objects := append([]client.Object{policy}, korrel8rBackendObjects(namespace, sharedKorrel8rInfo(*user.Info))...)
-	components, err := sharedReconcilers(objects, []sharedSignal{user}, korrel8rName, rm.apiReader)
+	components, err := sharedReconcilers(objects, []sharedSignal{user}, korrel8rName, rm.apiReader, nil)
 	if err != nil {
 		return err
 	}

@@ -79,7 +79,7 @@ func TestSharedKorrel8rIsRemovedWithoutATroubleshootingPanel(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rm := sharedReconcileTestManager(t, troubleshooting.Plugin, logging.Plugin)
 			objects := append([]client.Object{newKorrel8rNetworkPolicy("operator")}, korrel8rBackendObjects("operator", sharedKorrel8rInfo(*troubleshooting.Info))...)
-			components, err := sharedReconcilers(objects, tc.owners, korrel8rName, rm.apiReader)
+			components, err := sharedReconcilers(objects, tc.owners, korrel8rName, rm.apiReader, nil)
 			assert.NilError(t, err)
 			assert.NilError(t, rm.applyComponents(t.Context(), components))
 			// The fake client has no garbage collector: removal must not rely on it.

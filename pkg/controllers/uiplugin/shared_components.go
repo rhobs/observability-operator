@@ -7,7 +7,7 @@ import (
 	"github.com/rhobs/observability-operator/pkg/reconciler"
 )
 
-func sharedReconcilers(objects []client.Object, signals []sharedSignal, component string, apiReader client.Reader) ([]reconciler.Reconciler, error) {
+func sharedReconcilers(objects []client.Object, signals []sharedSignal, component string, apiReader client.Reader, check reconciler.WithdrawnOwnerCheck) ([]reconciler.Reconciler, error) {
 	owners, err := sharedOwners(signals)
 	if err != nil {
 		return nil, err
@@ -17,7 +17,7 @@ func sharedReconcilers(objects []client.Object, signals []sharedSignal, componen
 		desired := object.DeepCopyObject().(client.Object)
 		desired.SetOwnerReferences(owners)
 		// Labels must not depend on which contributor happens to be first.
-		components = append(components, reconciler.NewSharedOwnedUpdater(desired, component, apiReader))
+		components = append(components, reconciler.NewSharedOwnedUpdater(desired, component, apiReader, check))
 	}
 	return components, nil
 }
@@ -41,8 +41,7 @@ func sharedFrontendObjects(state sharedState) []client.Object {
 	for _, object := range state.RBAC {
 		objects = append(objects, sharedFrontendRBACObject(object, namespace))
 	}
-	// A nil placement means a conflict, not default scheduling. Omitting the
-	// entire Deployment preserves the live last-known-good state across restarts.
+	// On conflict applySharedRuntime refreshes only the live Deployment's owners.
 	if state.Placement != nil {
 		objects = append(objects, newDeployment(info, namespace, state.Placement))
 	}

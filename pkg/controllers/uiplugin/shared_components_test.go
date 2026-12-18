@@ -25,7 +25,7 @@ func TestSharedFrontendReconcilers(t *testing.T) {
 	assertNoErrors(t, errs)
 	originalConfig := state.Info.ConfigMap.DeepCopy()
 	c := newComponentRecordingClient(t)
-	components, err := sharedReconcilers(sharedFrontendObjects(*state), signals, sharedPluginName, c)
+	components, err := sharedReconcilers(sharedFrontendObjects(*state), signals, sharedPluginName, c, nil)
 	assert.NilError(t, err)
 	reconcileComponents(t, c, components)
 
@@ -70,7 +70,7 @@ func TestSharedFrontendPolicyCollisionBlocksWorkloads(t *testing.T) {
 	c := newComponentRecordingClient(t)
 	policy := newPluginBackendNetworkPolicy(sharedPluginName, uiv1alpha1.TypeMonitoring, "operator")
 	assert.NilError(t, c.Client.Create(t.Context(), policy))
-	components, err := sharedReconcilers(sharedFrontendObjects(*state), signals, sharedPluginName, c)
+	components, err := sharedReconcilers(sharedFrontendObjects(*state), signals, sharedPluginName, c, nil)
 	assert.NilError(t, err)
 	for _, component := range components {
 		err = component.Reconcile(t.Context(), c, c.scheme)
@@ -92,7 +92,7 @@ func TestSharedFrontendPreservesDeploymentOnConflict(t *testing.T) {
 	// apply a default Deployment over a previously working placement.
 	for range 2 {
 		c := newComponentRecordingClient(t)
-		components, err := sharedReconcilers(sharedFrontendObjects(*state), signals, sharedPluginName, c)
+		components, err := sharedReconcilers(sharedFrontendObjects(*state), signals, sharedPluginName, c, nil)
 		assert.NilError(t, err)
 		reconcileComponents(t, c, components)
 		assert.Equal(t, len(c.applied), 5)
@@ -113,7 +113,7 @@ func TestSharedFrontendRecomputesOwners(t *testing.T) {
 		state, errs := renderSharedState(retained, "operator", "image")
 		assertNoErrors(t, errs)
 		c := newComponentRecordingClient(t)
-		components, err := sharedReconcilers(sharedFrontendObjects(*state), retained, sharedPluginName, c)
+		components, err := sharedReconcilers(sharedFrontendObjects(*state), retained, sharedPluginName, c, nil)
 		assert.NilError(t, err)
 		reconcileComponents(t, c, components)
 		for _, object := range c.applied {
@@ -145,7 +145,7 @@ func TestSharedFrontendRejectsInvalidOwners(t *testing.T) {
 			case "empty":
 				signals = nil
 			}
-			components, err := sharedReconcilers(sharedFrontendObjects(*state), signals, sharedPluginName, newComponentRecordingClient(t))
+			components, err := sharedReconcilers(sharedFrontendObjects(*state), signals, sharedPluginName, newComponentRecordingClient(t), nil)
 			assert.Assert(t, err != nil)
 			assert.Equal(t, len(components), 0)
 		})

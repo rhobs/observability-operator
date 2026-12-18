@@ -11,6 +11,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
@@ -34,9 +35,10 @@ func TestSharedConditions(t *testing.T) {
 		reason      string
 	}{
 		{"waiting", sharedObservation{}, metav1.ConditionTrue, metav1.ConditionFalse, metav1.ConditionFalse, "SharedDeploymentProgressing"},
-		{"available", sharedObservation{Deployment: availableSharedTestDeployment()}, metav1.ConditionTrue, metav1.ConditionFalse, metav1.ConditionTrue, AvailableReason},
-		{"disabled", sharedObservation{Deployment: availableSharedTestDeployment(), Disabled: true}, metav1.ConditionTrue, metav1.ConditionFalse, metav1.ConditionFalse, "UIPluginDisabled"},
-		{"error with retained deployment", sharedObservation{Deployment: availableSharedTestDeployment(), Error: errors.New("placement conflict")}, metav1.ConditionFalse, metav1.ConditionTrue, metav1.ConditionTrue, AvailableReason},
+		{"available", sharedObservation{Serving: true}, metav1.ConditionTrue, metav1.ConditionFalse, metav1.ConditionTrue, AvailableReason},
+		{"disabled", sharedObservation{Disabled: true}, metav1.ConditionTrue, metav1.ConditionFalse, metav1.ConditionFalse, "UIPluginDisabled"},
+		{"disabled serving evidence is ignored", sharedObservation{Disabled: true, Serving: true}, metav1.ConditionTrue, metav1.ConditionFalse, metav1.ConditionFalse, "UIPluginDisabled"},
+		{"error with retained deployment", sharedObservation{Serving: true, Error: errors.New("placement conflict")}, metav1.ConditionFalse, metav1.ConditionTrue, metav1.ConditionTrue, AvailableReason},
 		{"error without deployment", sharedObservation{Error: errors.New("render failed")}, metav1.ConditionFalse, metav1.ConditionTrue, metav1.ConditionFalse, "SharedDeploymentProgressing"},
 	}
 	for _, tc := range tt {
@@ -80,6 +82,44 @@ func TestSharedDeploymentAvailability(t *testing.T) {
 	assert.Assert(t, !sharedDeploymentAvailable(nil))
 }
 
+func TestSharedServingConfig(t *testing.T) {
+	desired := &sharedState{Info: UIPluginInfo{ConfigMap: &corev1.ConfigMap{Data: map[string]string{"config.yaml": "distributedTracing:\n  timeout: 60s\n"}}}}
+	deployment := availableSharedTestDeployment()
+	deployment.Spec.Replicas = ptr.To(int32(1))
+	deployment.Status.Replicas, deployment.Status.ReadyReplicas, deployment.Status.UpdatedReplicas = 1, 1, 1
+	deployment.Spec.Template.Spec.Containers = []corev1.Container{
+		{Name: sharedPluginName, Args: []string{"-features=overview,tracing"}},
+		{Name: "sidecar", Args: []string{"-features=logging"}},
+	}
+	deployment.Spec.Template.Annotations = map[string]string{annotationPrefix + "config-hash": "old"}
+	rm := sharedReconcileTestManager(t)
+	deployment.Namespace, deployment.UID = "operator", "shared-uid"
+	deployment.Spec.Selector = &metav1.LabelSelector{MatchLabels: map[string]string{"app": sharedPluginName}}
+	served, err := rm.servedFeatures(t.Context(), deployment, desired)
+	assert.NilError(t, err)
+	assert.Assert(t, served["overview"])
+	assert.Assert(t, !served["tracing"])
+	deployment.Spec.Template.Annotations[annotationPrefix+"config-hash"] = computeConfigMapHash(desired.Info.ConfigMap)
+	deployment.Status.UpdatedReplicas = 0
+	old := &appsv1.ReplicaSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "old", Namespace: deployment.Namespace, Labels: deployment.Spec.Selector.MatchLabels,
+			OwnerReferences: []metav1.OwnerReference{*metav1.NewControllerRef(deployment, appsv1.SchemeGroupVersion.WithKind("Deployment"))}},
+		Spec:   appsv1.ReplicaSetSpec{Template: *deployment.Spec.Template.DeepCopy()},
+		Status: appsv1.ReplicaSetStatus{AvailableReplicas: 1},
+	}
+	old.Spec.Template.Annotations = nil
+	assert.NilError(t, rm.k8sClient.Create(t.Context(), old))
+	served, err = rm.servedFeatures(t.Context(), deployment, desired)
+	assert.NilError(t, err)
+	assert.Assert(t, served["overview"])
+	assert.Assert(t, !served["tracing"])
+	deployment.Status.UpdatedReplicas = 1
+	served, err = rm.servedFeatures(t.Context(), deployment, desired)
+	assert.NilError(t, err)
+	assert.Assert(t, served["tracing"])
+	assert.Assert(t, !served["logging"])
+}
+
 func TestUpdateSharedStatusIsIdempotent(t *testing.T) {
 	plugin := planTestMonitoring("monitoring")
 	plugin.Generation = 4
@@ -94,7 +134,7 @@ func TestUpdateSharedStatusIsIdempotent(t *testing.T) {
 			return c.SubResource(name).Update(ctx, obj, opts...)
 		},
 	})
-	observation := sharedObservation{Deployment: availableSharedTestDeployment()}
+	observation := sharedObservation{Serving: true}
 	assert.NilError(t, rm.updateSharedStatus(t.Context(), plugin, observation))
 	assert.DeepEqual(t, plugin, original)
 	current := &uiv1alpha1.UIPlugin{}

@@ -557,6 +557,14 @@ func networkPolicyCacheMissClient(base client.WithWatch) client.WithWatch {
 	})
 }
 
+func decodeApplyResponse(applied, target runtime.ApplyConfiguration) error {
+	raw, err := json.Marshal(applied)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, target)
+}
+
 func networkPolicyTestClient(t *testing.T, scheme *runtime.Scheme, objects ...client.Object) client.WithWatch {
 	t.Helper()
 	return fake.NewClientBuilder().WithScheme(scheme).WithObjects(objects...).WithGlobalResourceVersionCounter().
@@ -580,7 +588,10 @@ func networkPolicyTestClient(t *testing.T, scheme *runtime.Scheme, objects ...cl
 				if err := json.Unmarshal(raw, config); err != nil {
 					return err
 				}
-				return c.Apply(ctx, config, opts...)
+				if err := c.Apply(ctx, config, opts...); err != nil {
+					return err
+				}
+				return decodeApplyResponse(config, obj)
 			},
 		}).Build()
 }

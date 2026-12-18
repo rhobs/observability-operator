@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -19,14 +18,19 @@ type sharedUpdater struct {
 	resource      client.Object
 	componentName string
 	apiReader     client.Reader
+	check         WithdrawnOwnerCheck
 }
 
 // NewSharedOwnedUpdater requires prepared non-controller references to owners whose
 // scope permits owning the resource. Matching live owner identity authorizes
 // legacy conversion; labels alone never authorize adoption. apiReader must be
 // uncached, since managed resources can leave the cache's label selector.
-func NewSharedOwnedUpdater(resource client.Object, componentName string, apiReader client.Reader) Reconciler {
-	return sharedUpdater{resource: resource, componentName: componentName, apiReader: apiReader}
+//
+// check is consulted only when the live owner set is fully disjoint from the
+// desired set; it must prove every exact live owner identity withdrawn. Without
+// it, or without a non-empty live set, a disjoint handoff is rejected.
+func NewSharedOwnedUpdater(resource client.Object, componentName string, apiReader client.Reader, check WithdrawnOwnerCheck) Reconciler {
+	return sharedUpdater{resource: resource, componentName: componentName, apiReader: apiReader, check: check}
 }
 
 func (r sharedUpdater) Reconcile(ctx context.Context, c client.Client, scheme *runtime.Scheme) error {
@@ -38,15 +42,18 @@ func (r sharedUpdater) Reconcile(ctx context.Context, c client.Client, scheme *r
 	if err != nil {
 		return err
 	}
-	if err := CheckSharedOwners(current, desired.GetOwnerReferences()); err != nil {
+	if err := RefreshSharedOwners(ctx, c, current, desired.GetOwnerReferences(), r.check); err != nil {
 		return err
 	}
-	if err := replaceSharedOwners(ctx, c, current, desired.GetOwnerReferences()); err != nil {
-		return err
+	if err := upgradeManagedFields(ctx, c, current); err != nil {
+		return fmt.Errorf("upgrade managed fields for %s: %w", client.ObjectKeyFromObject(current), err)
+	}
+	if !exactOwnerSet(current.GetOwnerReferences(), desired.GetOwnerReferences()) {
+		return fmt.Errorf("shared resource %s: ownership conflict after managed-fields upgrade", client.ObjectKeyFromObject(current))
 	}
 	desired.SetUID(current.GetUID())
 	desired.SetResourceVersion(current.GetResourceVersion())
-	return NewUnmanagedUpdater(desired, &metav1.ObjectMeta{Name: r.componentName}).Reconcile(ctx, c, scheme)
+	return applyWithExactOwners(ctx, c, desired)
 }
 
 func (r sharedUpdater) desiredResource(scheme *runtime.Scheme) (client.Object, error) {

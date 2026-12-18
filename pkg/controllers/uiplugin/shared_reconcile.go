@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 
 	osv1 "github.com/openshift/api/console/v1"
 	appsv1 "k8s.io/api/apps/v1"
@@ -14,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
+	uiv1alpha1 "github.com/rhobs/observability-operator/pkg/apis/uiplugin/v1alpha1"
 	"github.com/rhobs/observability-operator/pkg/reconciler"
 )
 
@@ -92,12 +94,18 @@ func (rm resourceManager) applySharedRuntime(ctx context.Context, plan *sharedPl
 	if err != nil {
 		return err
 	}
+	check := rm.provenWithdrawnSharedOwner(plan)
 	if live != nil {
 		owners, err := sharedOwners(plan.Signals)
 		if err != nil {
 			return err
 		}
-		if err := reconciler.CheckSharedOwners(live, owners); err != nil {
+		if plan.State.Placement == nil {
+			err = reconciler.RefreshSharedOwners(ctx, rm.k8sClient, live, owners, check)
+		} else {
+			err = reconciler.CheckSharedOwners(ctx, live, owners, check)
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -105,7 +113,7 @@ func (rm resourceManager) applySharedRuntime(ctx context.Context, plan *sharedPl
 	if err != nil {
 		return err
 	}
-	components, err := sharedReconcilers(objects, plan.Signals, sharedPluginName, rm.apiReader)
+	components, err := sharedReconcilers(objects, plan.Signals, sharedPluginName, rm.apiReader, check)
 	if err != nil {
 		return err
 	}
@@ -119,7 +127,7 @@ func (rm resourceManager) publishSharedFrontend(ctx context.Context, plan *share
 	}
 	console := newConsolePlugin(plan.State.Info, rm.pluginConf.ResourcesNamespace)
 	console.SetOwnerReferences(owners)
-	if err := reconciler.NewSharedOwnedUpdater(console, sharedPluginName, rm.apiReader).Reconcile(ctx, rm.k8sClient, rm.scheme); err != nil {
+	if err := reconciler.NewSharedOwnedUpdater(console, sharedPluginName, rm.apiReader, rm.provenWithdrawnSharedOwner(plan)).Reconcile(ctx, rm.k8sClient, rm.scheme); err != nil {
 		return err
 	}
 	return rm.registerPluginWithConsole(ctx, &plan.State.Info)
@@ -127,17 +135,23 @@ func (rm resourceManager) publishSharedFrontend(ctx context.Context, plan *share
 
 func (rm resourceManager) updateSharedPlanStatuses(ctx context.Context, plan *sharedPlan, execution sharedExecution) error {
 	var errs []error
+	served, readErr := rm.servedFeatures(ctx, execution.Deployment, plan.State)
 	for _, signal := range plan.Signals {
-		observation := sharedObservation{Deployment: execution.Deployment}
-		observation.Disabled = signal.Info != nil && signal.Info.AreMonitoringFeatsDisabled
+		observation := sharedObservation{Disabled: signal.Info != nil && signal.Info.AreMonitoringFeatsDisabled}
+		if served[sharedServingFlag(signal.Plugin.Spec.Type)] {
+			observation.Serving = slices.ContainsFunc(execution.Deployment.OwnerReferences, func(owner metav1.OwnerReference) bool {
+				return owner.APIVersion == uiv1alpha1.GroupVersion.String() && owner.Kind == "UIPlugin" &&
+					owner.Name == signal.Plugin.Name && owner.UID == signal.Plugin.UID
+			})
+		}
 		if !observation.Disabled || (plan.State == nil && len(plan.Errors) == 0) {
-			observation.Error = errors.Join(plan.errorFor(signal.Plugin.Name), execution.RuntimeError)
+			observation.Error = errors.Join(plan.errorFor(signal.Plugin.Name), execution.RuntimeError, readErr)
 		}
 		backendErr := execution.BackendErrors[signal.Plugin.Name]
 		observation.Error = errors.Join(observation.Error, backendErr)
 		errs = append(errs, backendErr, rm.updateSharedStatus(ctx, signal.Plugin, observation))
 	}
-	return errors.Join(errs...)
+	return errors.Join(readErr, errors.Join(errs...))
 }
 
 func (rm resourceManager) applyComponents(ctx context.Context, components []reconciler.Reconciler) error {

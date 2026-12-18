@@ -119,10 +119,7 @@ func (r networkPolicyReconciler) reconcileExisting(ctx context.Context, c client
 	// deleted after the ownership check.
 	desired.UID = current.UID
 	desired.ResourceVersion = current.ResourceVersion
-	if err := c.Apply(ctx, &clientObjectApplyConfig{obj: desired}, client.ForceOwnership, client.FieldOwner(fieldManager)); err != nil {
-		return fmt.Errorf("NetworkPolicy %s: failed to apply: %w", key, err)
-	}
-	return nil
+	return applyWithExactOwners(ctx, c, desired)
 }
 
 func checkNetworkPolicyController(policy *networkingv1.NetworkPolicy, expected metav1.OwnerReference) error {

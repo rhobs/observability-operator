@@ -2,6 +2,7 @@ package uiplugin
 
 import (
 	"context"
+	"encoding/json"
 	"sort"
 	"testing"
 
@@ -360,8 +361,12 @@ func (c *networkPolicyRecordingClient) Delete(_ context.Context, obj client.Obje
 	return nil
 }
 
-func (c *networkPolicyRecordingClient) Apply(_ context.Context, _ runtime.ApplyConfiguration, _ ...client.ApplyOption) error {
-	return nil
+func (c *networkPolicyRecordingClient) Apply(_ context.Context, obj runtime.ApplyConfiguration, _ ...client.ApplyOption) error {
+	raw, err := json.Marshal(obj)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, obj)
 }
 
 func (c *networkPolicyRecordingClient) policyNames() []string {

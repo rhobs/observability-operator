@@ -160,15 +160,16 @@ feature remains valid with its base features and keeps the shared frontend alive
 ### Requirement: Shared status is reported on every contributor
 
 Each effective contributor SHALL report `Available`, `Reconciled` and `Degraded`
-conditions derived from the shared result. A pending rollout SHALL be reported as
-`Available=False` without an error; render, apply, ownership and cleanup failures
+conditions derived from the shared result. A signal not yet served during a
+pending rollout SHALL report `Available=False` without an error; render, apply, ownership and cleanup failures
 SHALL be reported as degraded on the affected contributors. Unrelated conditions and
 other contributors' status SHALL be preserved.
 
 #### Scenario: Rollout in progress
 
 - **WHEN** the shared Deployment is not yet current and Available
-- **THEN** every contributor reports `Available=False` with a progressing reason
+- **THEN** a signal not yet served reports `Available=False` with a progressing reason
+- **AND** Monitoring remains available when the serving replicas still provide its last working frontend
 - **AND** reconciliation is retried without reporting a failure
 
 #### Scenario: Shared failure

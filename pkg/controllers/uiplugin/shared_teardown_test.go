@@ -9,6 +9,7 @@ import (
 	operatorv1 "github.com/openshift/api/operator/v1"
 	"gotest.tools/v3/assert"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -287,4 +288,65 @@ func TestSharedFrontendOwnershipAcrossSignals(t *testing.T) {
 		assert.Assert(t, apierrors.IsNotFound(rm.apiReader.Get(t.Context(), client.ObjectKeyFromObject(object), object)), "%T %s", object, object.GetName())
 	}
 	assert.DeepEqual(t, consolePlugins(t, rm), []string{"logging-view-plugin"})
+}
+
+func TestSharedTeardownRacingReenable(t *testing.T) {
+	for _, stage := range []string{"preflight", "deregistration", "deletion"} {
+		t.Run(stage, func(t *testing.T) {
+			plugin := reconcileTestMonitoring(sharedPluginName)
+			rm := sharedReconcileTestManager(t, plugin)
+			installSharedFrontend(t, rm)
+			withdrawMonitoring(t, rm, "disabled")
+			original := rm.k8sClient
+			reenabled := false
+			reenable := func(c client.WithWatch) {
+				if reenabled {
+					return
+				}
+				live := &uiv1alpha1.UIPlugin{}
+				assert.NilError(t, c.Get(t.Context(), client.ObjectKeyFromObject(plugin), live))
+				live.Spec = plugin.Spec
+				assert.NilError(t, c.Update(t.Context(), live))
+				reenabled = true
+			}
+			c := interceptor.NewClient(original.(client.WithWatch), interceptor.Funcs{
+				List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+					if _, ok := list.(*rbacv1.ClusterRoleBindingList); ok && stage == "preflight" {
+						reenable(c)
+					}
+					return c.List(ctx, list, opts...)
+				},
+				Patch: func(ctx context.Context, c client.WithWatch, object client.Object, patch client.Patch, opts ...client.PatchOption) error {
+					if _, ok := object.(*operatorv1.Console); ok && stage == "deregistration" {
+						reenable(c)
+					}
+					return c.Patch(ctx, object, patch, opts...)
+				},
+				Delete: func(ctx context.Context, c client.WithWatch, object client.Object, opts ...client.DeleteOption) error {
+					if stage == "deletion" {
+						reenable(c)
+					}
+					return c.Delete(ctx, object, opts...)
+				},
+			})
+			rm.k8sClient, rm.apiReader = c, c
+			_, err := reconcileTestPlan(t, rm)
+			assert.ErrorContains(t, err, "valid empty live plan")
+			assertSharedRegistration(t, rm, stage == "preflight")
+			deployment, err := rm.getSharedDeployment(t.Context())
+			assert.NilError(t, err)
+			assert.Equal(t, deployment != nil, stage != "deletion")
+
+			rm.k8sClient, rm.apiReader = original, original
+			ready, err := reconcileTestPlan(t, rm)
+			assert.NilError(t, err)
+			if !ready {
+				markSharedAvailable(t, rm)
+				ready, err = reconcileTestPlan(t, rm)
+				assert.NilError(t, err)
+			}
+			assert.Assert(t, ready)
+			assertSharedRegistration(t, rm, true)
+		})
+	}
 }

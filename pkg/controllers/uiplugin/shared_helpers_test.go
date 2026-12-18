@@ -51,10 +51,15 @@ func newComponentRecordingClient(t *testing.T) *componentRecordingClient {
 
 func (c *componentRecordingClient) Apply(_ context.Context, config runtime.ApplyConfiguration, _ ...client.ApplyOption) error {
 	object, err := recordedObject(config)
-	if err == nil {
-		c.applied = append(c.applied, object)
+	if err != nil {
+		return err
 	}
-	return err
+	c.applied = append(c.applied, object)
+	response, err := json.Marshal(object)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(response, config)
 }
 
 func (c *componentRecordingClient) Delete(_ context.Context, object client.Object, _ ...client.DeleteOption) error {
