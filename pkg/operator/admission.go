@@ -36,14 +36,15 @@ const (
 )
 
 type crAdmission struct {
-	client    client.Client
-	discovery discovery.ServerVersionInterfaceWithContext
-	namespace string
-	openShift bool
-	policy    bool // Set at bootstrap when the manager will watch the policy and binding.
-	cancel    context.CancelFunc
-	migrating atomic.Bool
-	cert      atomic.Pointer[tls.Certificate]
+	client         client.Client
+	discovery      discovery.ServerVersionInterfaceWithContext
+	namespace      string
+	probeNamespace string
+	openShift      bool
+	policy         bool // Set at bootstrap when the manager will watch the policy and binding.
+	cancel         context.CancelFunc
+	migrating      atomic.Bool
+	cert           atomic.Pointer[tls.Certificate]
 }
 
 func (r *crAdmission) configureTLS(cfg *tls.Config) {
@@ -118,7 +119,7 @@ func (r *crAdmission) reconcile(ctx context.Context, startup bool) (ctrl.Result,
 	if err != nil {
 		return ctrl.Result{}, err
 	}
-	// Recheck the server version while serving the legacy webhook to detect
+	// Recheck the control plane while serving the legacy webhook to detect
 	// upgrades. Once on the policy path, API errors must not reinstall a webhook.
 	if !r.policy {
 		usePolicy, err := r.usePolicy(ctx)
@@ -203,7 +204,7 @@ func (r *crAdmission) reconcileWebhook(ctx context.Context, deployment *appsv1.D
 func protectedResources() []admissionv1.RuleWithOperations {
 	rule := func(group string, resources ...string) admissionv1.RuleWithOperations {
 		return admissionv1.RuleWithOperations{
-			Operations: []admissionv1.OperationType{admissionv1.Create, admissionv1.Update},
+			Operations: []admissionv1.OperationType{admissionv1.Create, admissionv1.Update, admissionv1.Delete},
 			Rule: admissionv1.Rule{
 				APIGroups: []string{group}, APIVersions: []string{"*"}, Resources: resources,
 				Scope: ptr.To(admissionv1.NamespacedScope),

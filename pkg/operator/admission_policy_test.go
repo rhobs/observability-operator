@@ -6,6 +6,7 @@ import (
 	"testing"
 	"testing/synctest"
 
+	configv1 "github.com/openshift/api/config/v1"
 	"gotest.tools/v3/assert"
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -30,10 +31,11 @@ func (v testServerVersion) ServerVersionWithContext(context.Context) (*version.I
 
 type policyClient struct {
 	client.Client
-	probes      int
-	applyErr    error
-	probeErr    error
-	webhookOnly bool
+	probes            int
+	applyErr          error
+	probeErr          error
+	mixedEnforcement  bool
+	approvedNamespace string
 }
 
 func (c *policyClient) Patch(ctx context.Context, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
@@ -55,9 +57,13 @@ func (c *policyClient) Create(ctx context.Context, obj client.Object, opts ...cl
 	if c.probeErr != nil {
 		return c.probeErr
 	}
+	if c.approvedNamespace != "" && obj.GetNamespace() != c.approvedNamespace {
+		return apierrors.NewForbidden(schema.GroupResource{Group: "monitoring.rhobs", Resource: "monitoringstacks"}, obj.GetName(),
+			errors.New("ValidatingAdmissionPolicy 'restrict-coo-workloads-access' denied request: unapproved namespace"))
+	}
 	const denial = "COO requires create permission on monitoringstacks.authorization.observability.openshift.io"
 	message := "ValidatingAdmissionPolicy '" + authorizationName + "' with binding '" + authorizationName + "' denied request: " + denial
-	if c.webhookOnly {
+	if c.mixedEnforcement && c.probes%2 == 0 {
 		message = "admission webhook \"" + authorizationName + "\" denied the request: " + denial
 	}
 	return apierrors.NewForbidden(schema.GroupResource{Group: "monitoring.rhobs", Resource: "monitoringstacks"}, obj.GetName(), errors.New(message))
@@ -122,11 +128,28 @@ func TestAdmissionPolicyFailureDoesNotInstallWebhook(t *testing.T) {
 	})
 }
 
+func TestAdmissionPolicyProbeNamespace(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newTestRegistration(true)
+		r.discovery = testServerVersion{gitVersion: "v1.30.0"}
+		r.client = &policyClient{Client: r.client, approvedNamespace: "observability"}
+		_, err := r.reconcile(t.Context(), true)
+		assert.ErrorContains(t, err, "restrict-coo-workloads-access")
+		assert.ErrorContains(t, err, r.namespace)
+		assertWebhookGone(t, r)
+
+		r.probeNamespace = "observability"
+		_, err = r.reconcile(t.Context(), true)
+		assert.NilError(t, err)
+		assert.Assert(t, r.policy)
+	})
+}
+
 func TestAdmissionPolicyMigration(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
 		r := newTestRegistration(true)
-		c := &policyClient{Client: r.client, webhookOnly: true}
+		c := &policyClient{Client: r.client, mixedEnforcement: true}
 		r.client = c
 		restart := false
 		r.cancel = func() {
@@ -147,15 +170,42 @@ func TestAdmissionPolicyMigration(t *testing.T) {
 		assert.Assert(t, !restart)
 		assert.NilError(t, c.Get(ctx, key, hook))
 
-		// The version change alone and a denial from the webhook are not
-		// evidence that the policy is enforcing.
+		// /version already reaches a new API server. Other replicas still
+		// need the webhook, including if COO restarts during the rollout.
 		r.discovery = testServerVersion{gitVersion: "v1.30.0+abc123"}
+		cv := &configv1.ClusterVersion{}
+		assert.NilError(t, c.Get(ctx, client.ObjectKey{Name: "version"}, cv))
+		cv.Status.Desired.Version = "4.17.1"
+		cv.Status.History = []configv1.UpdateHistory{
+			{State: configv1.PartialUpdate, Version: "4.17.1"},
+			{State: configv1.CompletedUpdate, Version: "4.16.12"},
+		}
+		assert.NilError(t, c.Status().Update(ctx, cv))
+		result, err := r.Reconcile(ctx, ctrl.Request{})
+		assert.NilError(t, err)
+		assert.Assert(t, result.RequeueAfter > 0 && !restart)
+		duringUpgrade := &crAdmission{namespace: r.namespace, client: c, discovery: r.discovery, openShift: true}
+		_, err = duringUpgrade.reconcile(ctx, true)
+		assert.NilError(t, err)
+		assert.Assert(t, !duringUpgrade.policy && duringUpgrade.cert.Load() != nil)
+		assert.Equal(t, c.probes, 0)
+		assert.NilError(t, c.Get(ctx, key, hook))
+
+		// The next update can already be in progress once 4.17 completed.
+		// A single policy denial followed by a webhook denial is not enough.
+		cv.Status.Desired.Version = "4.18.0"
+		cv.Status.History = []configv1.UpdateHistory{
+			{State: configv1.PartialUpdate, Version: "4.18.0"},
+			{State: configv1.CompletedUpdate, Version: "4.17.1"},
+		}
+		assert.NilError(t, c.Status().Update(ctx, cv))
 		_, err = r.Reconcile(ctx, ctrl.Request{})
 		assert.ErrorContains(t, err, "waiting for COO policy denial")
+		assert.ErrorContains(t, err, "admission webhook")
 		assert.Assert(t, !restart)
 		assert.NilError(t, c.Get(ctx, key, hook))
 
-		c.webhookOnly = false
+		c.mixedEnforcement = false
 		// A successful DELETE can leave the webhook registered. In that
 		// case the service and its listener must stay up until finalization.
 		hook.Finalizers = []string{"example.org/wait"}

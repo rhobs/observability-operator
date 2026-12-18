@@ -15,8 +15,9 @@ images:
   newName: observability-operator
   newTag: 1.5.7
 
-# Controllers update finalizers on the main resources. Only COO also creates
-# protected children. Status subresource writes need no additional grant.
+# Controllers update finalizers on the main resources. COO also creates
+# children and deletes optional Alertmanager and Perses resources.
+# Status subresource writes need no additional grant.
 # Server-side apply uses a named PATCH (including the create check).
 # Changing the owner reference on upgrades also requires delete permission.
 patches:
@@ -50,6 +51,12 @@ patches:
         apiGroups: [authorization.observability.openshift.io]
         resources: [alertmanagers, prometheuses, servicemonitors, perses, persesdashboards, persesdatasources]
         verbs: [create, update]
+    - op: add
+      path: /rules/-
+      value:
+        apiGroups: [authorization.observability.openshift.io]
+        resources: [alertmanagers, perses, persesdashboards, persesdatasources]
+        verbs: [delete]
   target:
     kind: ClusterRole
     name: observability-operator

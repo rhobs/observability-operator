@@ -15,6 +15,10 @@ Once the operator is installed, you can follow-up with the [User Guides](docs/us
 
 ### OpenShift
 
+On OpenShift 4.16 and earlier, install the Red Hat Cluster Observability
+Operator from OperatorHub. Its bundle enables the [service-ca webhook](docs/user-guides/cr-authorization.md#admission-policy-and-webhook-fallback)
+required on these releases. The development catalog below requires Kubernetes 1.30+.
+
 Add the Observability Operator Catalog as shown below.
 
 ```

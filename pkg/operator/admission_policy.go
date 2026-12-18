@@ -1,11 +1,13 @@
 package operator
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
 	"time"
 
+	configv1 "github.com/openshift/api/config/v1"
 	admissionv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -31,13 +33,34 @@ func (r *crAdmission) usePolicy(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("parse Kubernetes server version: %w", err)
 	}
-	if v.AtLeast(version.MajorMinor(1, 30)) {
-		return true, nil
+	if !v.AtLeast(version.MajorMinor(1, 30)) {
+		if !r.openShift {
+			return false, fmt.Errorf("CR write authorization requires Kubernetes 1.30 or later outside OpenShift, got %s", info.GitVersion)
+		}
+		return false, nil
 	}
 	if !r.openShift {
-		return false, fmt.Errorf("CR write authorization requires Kubernetes 1.30 or later outside OpenShift, got %s", info.GitVersion)
+		return true, nil
 	}
-	return false, nil
+
+	// During a 4.16 -> 4.17 rollout, /version and the probe can both hit
+	// an upgraded API server while others still rely on the webhook. History
+	// is newest first; a later partial update doesn't undo a completed one.
+	cv := &configv1.ClusterVersion{}
+	if err := r.client.Get(ctx, client.ObjectKey{Name: "version"}, cv); err != nil {
+		return false, fmt.Errorf("get OpenShift update history: %w", err)
+	}
+	for _, update := range cv.Status.History {
+		if update.State != configv1.CompletedUpdate {
+			continue
+		}
+		completed, err := version.ParseMajorMinor(update.Version)
+		if err != nil {
+			return false, fmt.Errorf("parse completed OpenShift version: %w", err)
+		}
+		return completed.AtLeast(version.MajorMinor(4, 17)), nil
+	}
+	return false, fmt.Errorf("OpenShift update history has no completed release")
 }
 
 func (r *crAdmission) applyPolicy(ctx context.Context, owner metav1.OwnerReference) error {
@@ -54,12 +77,12 @@ func (r *crAdmission) applyPolicy(ctx context.Context, owner metav1.OwnerReferen
 			MatchConstraints: constraints,
 			FailurePolicy:    ptr.To(admissionv1.Fail),
 			Variables: []admissionv1.Variable{
-				{Name: "verb", Expression: `request.operation == 'CREATE' ? 'create' : 'update'`},
+				{Name: "verb", Expression: `request.operation.lowerAscii()`},
 				{
 					Name: "decision",
 					Expression: `authorizer.group('` + crAuthorizationGroup + `')
 						.resource(request.resource.resource).namespace(request.namespace)
-						.name(request.operation == 'UPDATE' ? request.name : '').check(variables.verb)`,
+						.name(request.operation == 'CREATE' || !has(request.name) ? '' : request.name).check(variables.verb)`,
 				},
 			},
 			Validations: []admissionv1.Validation{{
@@ -92,23 +115,41 @@ func (r *crAdmission) applyPolicy(ctx context.Context, owner metav1.OwnerReferen
 // The operator has create on the real MonitoringStack API but only update in
 // the authorization group. A dry run must be denied specifically by our policy,
 // not by normal RBAC, a customer policy, or our still-active legacy webhook.
-func (r *crAdmission) verifyPolicy(ctx context.Context) error {
+func (r *crAdmission) verifyPolicy(ctx context.Context, retiringWebhook bool) error {
 	const denial = "COO requires create permission on monitoringstacks." + crAuthorizationGroup
+	namespace := cmp.Or(r.probeNamespace, r.namespace)
 	var lastErr error
+	var enforcingSince time.Time
 	err := wait.PollUntilContextTimeout(ctx, 500*time.Millisecond, 10*time.Second, true, func(ctx context.Context) (bool, error) {
 		probe := &stack.MonitoringStack{
-			ObjectMeta: metav1.ObjectMeta{Namespace: r.namespace, GenerateName: "coo-admission-check-"},
+			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, GenerateName: "coo-admission-check-"},
 			Spec:       stack.MonitoringStackSpec{CreateClusterRoleBindings: stack.NoClusterRoleBindings},
 		}
-		lastErr = r.client.Create(ctx, probe, client.DryRunAll)
-		return apierrors.IsForbidden(lastErr) && strings.Contains(lastErr.Error(), "ValidatingAdmissionPolicy '"+authorizationName+"'") &&
-			strings.Contains(lastErr.Error(), denial), nil
+		err := r.client.Create(ctx, probe, client.DryRunAll)
+		if !apierrors.IsForbidden(err) || !strings.Contains(err.Error(), "ValidatingAdmissionPolicy '"+authorizationName+"'") ||
+			!strings.Contains(err.Error(), denial) {
+			lastErr = err
+			if lastErr == nil {
+				lastErr = fmt.Errorf("COO policy probe was admitted")
+			}
+			enforcingSince = time.Time{}
+			return false, nil
+		}
+		if !retiringWebhook {
+			return true, nil
+		}
+		// API servers refresh policy caches independently every second.
+		// Keep the webhook for two refresh cycles of consistent denials.
+		if enforcingSince.IsZero() {
+			enforcingSince = time.Now()
+		}
+		return time.Since(enforcingSince) >= 2*time.Second, nil
 	})
 	if err != nil {
-		if lastErr == nil {
-			return fmt.Errorf("COO policy probe was admitted: %w", err)
+		if lastErr != nil {
+			err = fmt.Errorf("%w (last unexpected response: %w)", err, lastErr)
 		}
-		return fmt.Errorf("waiting for COO policy denial: %w (last response: %w)", err, lastErr)
+		return fmt.Errorf("waiting for COO policy denial in namespace %q: %w", namespace, err)
 	}
 	return nil
 }
@@ -127,7 +168,7 @@ func (r *crAdmission) verifyPolicyAndRetireWebhook(ctx context.Context, deployme
 	// Require a policy-specific denial on startup and before every handoff,
 	// but not on routine reconciliation of an already verified policy.
 	if !r.policy || registered {
-		if err := r.verifyPolicy(ctx); err != nil {
+		if err := r.verifyPolicy(ctx, registered); err != nil {
 			return err
 		}
 	}

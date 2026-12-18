@@ -79,6 +79,8 @@ type OperatorConfiguration struct {
 	FeatureGates           FeatureGates
 	ObservabilityInstaller ObservabilityInstallerConfiguration
 	TLSProfile             configv1.TLSProfileSpec
+	// AdmissionProbeNamespace defaults to the installation namespace.
+	AdmissionProbeNamespace string
 	// CancelFunc is called to trigger graceful shutdown (e.g., on TLS profile change).
 	CancelFunc context.CancelFunc
 }
@@ -93,6 +95,12 @@ func WithNamespace(ns string) func(*OperatorConfiguration) {
 	return func(oc *OperatorConfiguration) {
 		oc.Namespace = ns
 		oc.UIPlugins.ResourcesNamespace = ns
+	}
+}
+
+func WithAdmissionProbeNamespace(ns string) func(*OperatorConfiguration) {
+	return func(oc *OperatorConfiguration) {
+		oc.AdmissionProbeNamespace = ns
 	}
 }
 
@@ -337,11 +345,12 @@ func New(ctx context.Context, cfg *OperatorConfiguration) (*Operator, error) {
 			return nil, fmt.Errorf("create CR authorization discovery client: %w", err)
 		}
 		registration = &crAdmission{
-			client:    c,
-			discovery: discoveryClient,
-			namespace: cfg.Namespace,
-			openShift: cfg.FeatureGates.OpenShift.Enabled,
-			cancel:    cfg.CancelFunc,
+			client:         c,
+			discovery:      discoveryClient,
+			namespace:      cfg.Namespace,
+			probeNamespace: cfg.AdmissionProbeNamespace,
+			openShift:      cfg.FeatureGates.OpenShift.Enabled,
+			cancel:         cfg.CancelFunc,
 		}
 		if _, err := registration.reconcile(ctx, true); err != nil {
 			return nil, fmt.Errorf("bootstrap CR authorization: %w", err)

@@ -23,9 +23,9 @@ type crWriteAuthorizer struct {
 }
 
 func (a *crWriteAuthorizer) Handle(ctx context.Context, req admission.Request) admission.Response {
-	if req.Namespace == "" || req.UserInfo.Username == "" || req.Resource.Resource == "" ||
-		req.SubResource != "" || (req.Operation != admissionv1.Create && req.Operation != admissionv1.Update) {
-		return admission.Denied("expected a namespaced custom resource create or update")
+	write := req.Operation == admissionv1.Create || req.Operation == admissionv1.Update || req.Operation == admissionv1.Delete
+	if !write || req.Namespace == "" || req.UserInfo.Username == "" || req.Resource.Resource == "" || req.SubResource != "" {
+		return admission.Denied("expected a namespaced custom resource create, update or delete")
 	}
 
 	// Use the authenticated admission attributes, never the submitted object's metadata.
@@ -35,7 +35,7 @@ func (a *crWriteAuthorizer) Handle(ctx context.Context, req admission.Request) a
 		Group:     crAuthorizationGroup,
 		Resource:  req.Resource.Resource,
 	}
-	if req.Operation == admissionv1.Update {
+	if req.Operation != admissionv1.Create {
 		attrs.Name = req.Name
 	}
 	review := &authorizationv1.SubjectAccessReview{

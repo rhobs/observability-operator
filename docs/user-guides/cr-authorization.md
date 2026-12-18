@@ -1,4 +1,4 @@
-# Granting access to create and update COO custom resources
+# Granting write access to COO custom resources
 
 COO manages admission checks for custom resource writes. In OLM Classic, the
 `admin` and `edit` roles can inherit write permissions on a custom resource
@@ -20,15 +20,16 @@ needed to manage their resources and finalizers.
 | `observability.openshift.io` | `observabilityinstallers` |
 | `perses.dev` | `perses`, `persesdatasources`, `persesdashboards` |
 
-The additional verb is `create` for a new object and `update` for a change
-to an existing object, including patches and server-side apply. Reads,
-deletes and status subresource writes use normal Kubernetes permissions.
-Both admission mechanisms fail closed on authorization errors.
+In the virtual group, grant `create` for new objects, `update` for changes
+(including patches) and `delete` for deletions. Server-side apply uses
+`create` or `update` depending on whether the object exists. Reads and
+status updates only need normal Kubernetes permissions. Authorization errors
+deny the write.
 
 ## Admission policy and webhook fallback
 
-The bundle enables `--authorize-cr-writes` on the main operator. COO selects
-the admission mechanism based on the Kubernetes API server version.
+The bundle enables `--authorize-cr-writes` on the main operator, including
+on OLM v1 and when role aggregation is disabled.
 
 On Kubernetes 1.30 and later, COO installs a `ValidatingAdmissionPolicy` and
 a `ValidatingAdmissionPolicyBinding` with the `Deny` action, both
@@ -37,23 +38,21 @@ CEL authorizer directly, so enforcement continues while COO is unavailable.
 If COO cannot determine the server version or verify policy enforcement, it
 reports a startup error rather than installing a webhook.
 
-Only OpenShift clusters running Kubernetes below 1.30 use the validating
-webhook. Plain Kubernetes installations require Kubernetes 1.30 or later.
-The webhook issues a SubjectAccessReview and has the same name as the policy. The
-`observability-operator-authorization` Service routes port 443 to the
+On older OpenShift clusters, the OpenShift bundle enables `--openshift.enabled`
+and COO uses a validating webhook that issues a SubjectAccessReview.
+The `observability-operator-authorization` Service routes port 443 to the
 operator's HTTPS listener on 9443. Protected writes fail while the webhook
-is unavailable.
+is unavailable. Plain Kubernetes requires 1.30 or later.
 
-COO periodically checks the Kubernetes version while running the webhook.
-After an upgrade to 1.30 or later, it installs the policy and binding. A
-server-side dry run of a MonitoringStack in the installation namespace must
-confirm that **COO's policy** denies the request. The check does not persist
-a stack. The operator service account only needs `update` on virtual
-`monitoringstacks`; granting it `create` there can prevent verification.
+During an OpenShift upgrade, COO keeps the webhook until `ClusterVersion`
+reports a completed release of 4.17 or later and **COO's policy** consistently
+denies server-side dry runs of a MonitoringStack. COO then removes the webhook and
+Service and restarts. Existing writer grants work with either mechanism.
 
-COO keeps serving the webhook until it verifies enforcement and removes the
-webhook registration. It then removes the Service and restarts with policy
-watches enabled. Existing writer grants work with either mechanism.
+The probe also runs at policy startup, by default in the installation
+namespace. It does not persist a stack. Do not grant the operator service
+account `create` on virtual `monitoringstacks` in the probe namespace;
+verification depends on that denial.
 
 ### Legacy webhook TLS
 
@@ -69,21 +68,32 @@ requires a client certificate.
 
 ## Before upgrading
 
-Inventory existing instances and the users, groups and automation that
-maintain them. Pre-create grants for trusted writers so they can keep updating
-their resources after the upgrade. Existing objects continue to reconcile;
-admission does not reauthorize their original creators or remove RBAC
-created by earlier reconciliations.
+1. Follow the [Red Hat Knowledgebase diagnostic steps](https://access.redhat.com/kb/7151109)
+   to review existing instances, service accounts and ClusterRoleBindings.
+   Upgrading does not reauthorize existing objects or remove their RBAC.
+2. Keep placement and ServiceMonitor `bearerTokenFile` restrictions in place.
+   Restrict workload creation and service account token requests to trusted
+   identities. If your workload policy uses `Deny`, allow the OLM installer
+   to update the COO Deployments.
+3. Set `spec.createClusterRoleBindings: NoClusterRoleBindings` on MonitoringStacks.
+   If you use `namespaceSelector`, first create the required RoleBindings in
+   each target namespace.
+4. Grant trusted users, groups and automation both sets of permissions in
+   each approved namespace. [Verify admission](#verify-admission) after upgrading.
 
-Choose namespaces where only trusted identities can use the workload service
-accounts. The check does not restrict Pod creation, token requests or the
-fields an authorized writer may set. Keep any applicable admission policies
-for these controls in place. Existing policies still apply to authorized writes.
+If placement policies exclude MonitoringStacks from the installation namespace,
+set the probe to an existing, approved namespace before upgrading. Add this
+entry to `spec.config.env` in the COO Subscription:
+
+```yaml
+- name: COO_ADMISSION_PROBE_NAMESPACE
+  value: observability
+```
 
 ### Restore write access for Perses editors
 
 After upgrading, users and automation that rely only on the following bundled
-ClusterRoles **can no longer create, update, or patch** the corresponding
+ClusterRoles **can no longer create, update, patch or delete** the corresponding
 resources, including through server-side apply:
 
 | Bundled ClusterRole | Resource requiring an additional grant |
@@ -91,11 +101,8 @@ resources, including through server-side apply:
 | `persesdashboard-editor-role` | `persesdashboards` |
 | `persesdatasource-editor-role` | `persesdatasources` |
 
-This applies to both RoleBindings and ClusterRoleBindings. The roles still
-grant normal RBAC permissions, so `oc auth can-i` can report `yes` even when
-COO denies the write at admission. Editors can still read and delete these
-resources. Viewer roles and the cluster-scoped `persesglobaldatasource-editor-role`
-are unaffected.
+This applies to both RoleBindings and ClusterRoleBindings. Editors retain read
+access. Viewer roles and `persesglobaldatasource-editor-role` are unaffected.
 
 Keep the existing editor bindings. Before upgrading, a cluster administrator
 can grant trusted editors the additional permissions in each approved namespace.
@@ -112,7 +119,7 @@ metadata:
 rules:
 - apiGroups: [authorization.observability.openshift.io]
   resources: [persesdashboards, persesdatasources]
-  verbs: [create, update]
+  verbs: [create, update, delete]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -132,8 +139,8 @@ subjects:
 ## Delegate MonitoringStack management in one namespace
 
 This example gives the `platform-monitoring` group access in `observability`.
-It includes the normal permissions so it also works when aggregation is
-disabled. Omit the first rule if those permissions are already granted.
+Omit the first rule only if another explicit grant provides those permissions
+independently of OLM role aggregation.
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -144,10 +151,10 @@ metadata:
 rules:
 - apiGroups: [monitoring.rhobs]
   resources: [monitoringstacks]
-  verbs: [get, list, watch, create, update, patch]
+  verbs: [get, list, watch, create, update, patch, delete]
 - apiGroups: [authorization.observability.openshift.io]
   resources: [monitoringstacks]
-  verbs: [create, update]
+  verbs: [create, update, delete]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -164,15 +171,16 @@ subjects:
   name: platform-monitoring
 ```
 
-To delegate creation alone, use only `create` in the second rule. To revoke
-this grant, remove the RoleBinding. Check for other bindings covering the same
-permission, as Kubernetes RBAC grants are additive.
+Omit `delete` from both rules to delegate creation and editing only. To revoke
+this grant, remove the RoleBinding and check for other bindings covering the
+same permissions.
 
 ## Verify admission
 
-`oc auth can-i create monitoringstacks.monitoring.rhobs` checks normal RBAC
-only. Run a server-side dry run as each identity in an approved namespace
-using an unused name:
+On OLM Classic, wait for the COO ClusterServiceVersion to reach `Succeeded`.
+`oc auth can-i` checks normal RBAC and can report `yes` when admission denies
+the request. Run a server-side dry run as each identity in an approved
+namespace using an unused name:
 
 ```sh
 oc create --dry-run=server -n observability -f - <<'EOF'
@@ -191,3 +199,11 @@ Expect success for the delegated writer and a denial mentioning
 editor with only the normal CR permission. An identity without normal RBAC
 is denied before admission. A webhook connection error is not evidence of
 correct delegation.
+
+Replace `my-stack` with an existing stack to verify update and delete access
+without changing it:
+
+```sh
+oc label --dry-run=server -n observability monitoringstacks.monitoring.rhobs/my-stack coo-check=true
+oc delete --dry-run=server -n observability monitoringstacks.monitoring.rhobs/my-stack
+```

@@ -42,26 +42,41 @@ If you open the OpenShift console, you should see the new `Observe > Dashboards 
 
 Once the Monitoring UI Plugin is installed with Perses enabled, the Cluster Observability Operator deploys the [Perses Operator](https://github.com/rhobs/perses-operator), which manages Perses dashboards and datasources. `PersesDashboard` and `PersesDatasource` are namespaced. `PersesGlobalDatasource` is cluster-scoped.
 
-> [!IMPORTANT]
-> The bundled `persesdashboard-editor-role` and `persesdatasource-editor-role` alone no longer allow users to create, update, or patch dashboards and datasources. Before applying the examples below, see [Restore write access for Perses editors](cr-authorization.md#restore-write-access-for-perses-editors).
+### Preparing the example namespace
+
+As a cluster administrator, create the namespace for both examples:
+
+```sh
+kubectl apply -f docs/user-guides/perses-dashboards/dashboard/00-namespace.yaml
+```
+
+If `user1` does not already have the bundled editor roles, bind them in `perses-example`:
+
+```sh
+kubectl create rolebinding dashboard-editors -n perses-example --clusterrole=persesdashboard-editor-role --user=user1
+kubectl create rolebinding datasource-editors -n perses-example --clusterrole=persesdatasource-editor-role --user=user1
+```
+
+Then apply the [additional write grant for `user1`](cr-authorization.md#restore-write-access-for-perses-editors).
 
 ### Deploying a dashboard for platform metrics
 
-Run the following command
+As `user1`, verify creation with a server-side dry run, then apply the datasource and dashboard:
 
 ```sh
-kubectl apply --server-side -f docs/user-guides/perses-dashboards/dashboard/
+dir=docs/user-guides/perses-dashboards/dashboard
+kubectl apply --server-side --dry-run=server -f "$dir/01-datasource.yaml" -f "$dir/02-dashboard.yaml"
+kubectl apply --server-side -f "$dir/01-datasource.yaml" -f "$dir/02-dashboard.yaml"
 ```
 
-It will create
-1. The `perses-example` namespace.
-2. The `openshift-monitoring` datasource which can query metrics from the in-cluster Thanos Querier.
-3. The `cluster-overview` dashboard.
+This creates the `openshift-monitoring` datasource for the in-cluster Thanos Querier and the `cluster-overview` dashboard.
 
-To verify the installation
+Verify the installation and check update and delete access without changing either resource:
 
 ```sh
 kubectl wait --for=condition=Available --timeout=10s -n perses-example persesdashboards cluster-overview
+kubectl apply --server-side --dry-run=server -f "$dir/01-datasource.yaml" -f "$dir/02-dashboard.yaml"
+kubectl delete --dry-run=server -f "$dir/01-datasource.yaml" -f "$dir/02-dashboard.yaml"
 ```
 
 Go to the `Observe > Dashboards (Perses)` menu in the OpenShift console and select the `perses-example` namespace to display the dashboard:
@@ -70,13 +85,13 @@ Go to the `Observe > Dashboards (Perses)` menu in the OpenShift console and sele
 
 ### Deploying a dashboard for user-defined metrics
 
-We deploy sample applications in 2 different namespaces (`project-1` and `project-2`) and configure the user-defined monitoring stack to scrape metrics from the applications.
+As a cluster administrator, deploy sample applications in `project-1` and `project-2` and configure user-defined monitoring to scrape their metrics.
 
 ```sh
-kubectl create project-1
+kubectl create namespace project-1
 kubectl apply --server-side -n project-1 -f docs/user-guides/perses-dashboards/user-defined-application/
-kubectl create project-2
-kubectl apply --server-side -n project-2 -f user-defined-monitoring-dashboards/user-defined-application/
+kubectl create namespace project-2
+kubectl apply --server-side -n project-2 -f docs/user-guides/perses-dashboards/user-defined-application/
 kubectl scale -n project-2 deployment prometheus-example-app --replicas=3
 ```
 
@@ -87,10 +102,11 @@ kubectl wait --for=condition=Available --timeout=10s -n project-1 deployment pro
 kubectl wait --for=condition=Available --timeout=10s -n project-2 deployment prometheus-example-app
 ```
 
-Deploy the datasource and dashboard.
+As `user1`, deploy the datasource and dashboard in `perses-example`:
 
 ```sh
-kubectl apply --server-side -f docs/user-guides/perses-dashboards/user-defined-dashboard/
+dir=docs/user-guides/perses-dashboards/user-defined-dashboard
+kubectl apply --server-side -f "$dir/01-datasource.yaml" -f "$dir/02-dashboard.yaml"
 ```
 
 It will create
@@ -263,8 +279,8 @@ The bundle creates the following `ClusterRole`s for datasources and dashboards:
 - `persesglobaldatasource-editor-role`
 - `persesglobaldatasource-viewer-role`
 
-Dashboard and datasource editors retain read and delete access. To create or
-modify these resources, they also need a [write grant in the target namespace](cr-authorization.md#restore-write-access-for-perses-editors).
+Dashboard and datasource editors retain read access. To create, modify or
+delete these resources, they also need a [write grant in the target namespace](cr-authorization.md#restore-write-access-for-perses-editors).
 Viewer roles and `persesglobaldatasource-editor-role` are unaffected.
 
 The following `RoleBinding`s illustrate how to allow `user1` to view all dashboards in the `my-namespace` namespace:

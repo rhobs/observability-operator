@@ -133,11 +133,11 @@ func testObservabilityInstallerTracing(t *testing.T) {
 	err = f.K8sClient.Get(ctx, types.NamespacedName{Name: "coo", Namespace: operandNamespace.Name}, &createdClusterObs)
 	assert.NilError(t, err, "Failed to get ObservabilityInstaller resource")
 
-	t.Run("ObservabilityInstallerPatchAuthorization", func(t *testing.T) {
+	t.Run("ObservabilityInstallerPatchAndDeleteAuthorization", func(t *testing.T) {
 		const resource = "observabilityinstallers"
 		writer, role := newCRWriter(t, operandNamespace.Name, "authz-installer", "observability.openshift.io", resource)
 		grantCRWrite(t, role, resource, "create")
-		checkCRPatch(t, writer, role, resource, &createdClusterObs)
+		checkCRPatchAndDelete(t, writer, role, resource, &createdClusterObs)
 	})
 
 	// Wait for Tempo to be ready

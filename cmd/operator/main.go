@@ -172,6 +172,7 @@ func main() {
 		ctx,
 		operator.NewOperatorConfiguration(
 			operator.WithNamespace(namespace),
+			operator.WithAdmissionProbeNamespace(os.Getenv("COO_ADMISSION_PROBE_NAMESPACE")),
 			operator.WithMetricsAddr(metricsAddr),
 			operator.WithHealthProbeAddr(healthProbeAddr),
 			operator.WithPrometheusImage(imgMap["prometheus"]),

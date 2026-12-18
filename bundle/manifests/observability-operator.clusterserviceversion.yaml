@@ -804,6 +804,15 @@ spec:
           verbs:
           - create
           - update
+        - apiGroups:
+          - authorization.observability.openshift.io
+          resources:
+          - alertmanagers
+          - perses
+          - persesdashboards
+          - persesdatasources
+          verbs:
+          - delete
         serviceAccountName: observability-operator-sa
       - rules:
         - apiGroups:

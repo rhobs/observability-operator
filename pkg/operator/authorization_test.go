@@ -65,6 +65,22 @@ func TestCRWriteAuthorization(t *testing.T) {
 	assert.Assert(t, resp.Allowed)
 	assert.Equal(t, c.got.Spec.ResourceAttributes.Verb, "update")
 	assert.Equal(t, c.got.Spec.ResourceAttributes.Name, "main")
+
+	req.Operation = admissionv1.Delete
+	c.status.Allowed = false
+	resp = handler.Handle(t.Context(), req)
+	assert.Assert(t, !resp.Allowed)
+	assert.Equal(t, c.got.Spec.ResourceAttributes.Verb, "delete")
+	assert.Equal(t, c.got.Spec.ResourceAttributes.Name, "main")
+	assert.Equal(t, resp.Result.Message, `COO requires delete permission on monitoringstacks.authorization.observability.openshift.io in namespace "workloads"`)
+
+	// A collection delete has no resource name in the admission attributes.
+	req.Name = ""
+	c.status.Allowed = true
+	resp = handler.Handle(t.Context(), req)
+	assert.Assert(t, resp.Allowed)
+	assert.Equal(t, c.got.Spec.ResourceAttributes.Verb, "delete")
+	assert.Equal(t, c.got.Spec.ResourceAttributes.Name, "")
 }
 
 func TestCRWriteAuthorizationFailsClosed(t *testing.T) {

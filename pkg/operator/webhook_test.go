@@ -45,8 +45,17 @@ func newTestRegistration(openShift bool) *crAdmission {
 		},
 		Subjects: []rbacv1.Subject{{Kind: "ServiceAccount", Namespace: ns, Name: "coo"}},
 	}
+	builder := fake.NewClientBuilder().WithScheme(NewOpenShiftScheme()).WithObjects(deployment, binding)
+	if openShift {
+		builder.WithStatusSubresource(&configv1.ClusterVersion{}).WithObjects(&configv1.ClusterVersion{
+			ObjectMeta: metav1.ObjectMeta{Name: "version"},
+			Status: configv1.ClusterVersionStatus{
+				History: []configv1.UpdateHistory{{State: configv1.CompletedUpdate, Version: "4.17.0"}},
+			},
+		})
+	}
 	return &crAdmission{
-		client:    fake.NewClientBuilder().WithObjects(deployment, binding).Build(),
+		client:    builder.Build(),
 		discovery: testServerVersion{gitVersion: "v1.29.12+abc123"},
 		namespace: ns, openShift: openShift,
 	}

@@ -103,13 +103,13 @@ func TestCRWriteAuthorization(t *testing.T) {
 			checkCRAdmission(t, create, "")
 
 			// On OpenShift, even a disabled installer reconciles shared tracing
-			// components. Test PATCH on the tracing suite's real installer instead.
+			// components. Test PATCH and DELETE on the tracing suite's real installer.
 			if tc.kind == "ObservabilityInstaller" && f.IsOpenshiftCluster {
 				return
 			}
 			assert.NilError(t, writer.Create(t.Context(), obj))
 			f.CleanUp(t, func() { f.K8sClient.Delete(context.Background(), obj) })
-			checkCRPatch(t, writer, role, tc.resource, obj)
+			checkCRPatchAndDelete(t, writer, role, tc.resource, obj)
 		})
 	}
 }
@@ -129,7 +129,7 @@ func newCRWriter(t *testing.T, namespace, name, group, resource string) (client.
 		Rules: []rbacv1.PolicyRule{{
 			APIGroups: []string{group},
 			Resources: []string{resource},
-			Verbs:     []string{"create", "patch"},
+			Verbs:     []string{"create", "patch", "delete"},
 		}},
 	}
 	binding := &rbacv1.RoleBinding{
@@ -156,7 +156,7 @@ func grantCRWrite(t *testing.T, role *rbacv1.Role, resource, verb string, names 
 	assert.NilError(t, f.K8sClient.Update(t.Context(), role))
 }
 
-func checkCRPatch(t *testing.T, writer client.Client, role *rbacv1.Role, resource string, obj client.Object) {
+func checkCRPatchAndDelete(t *testing.T, writer client.Client, role *rbacv1.Role, resource string, obj client.Object) {
 	t.Helper()
 	patch := func(ctx context.Context) error {
 		p := client.RawPatch(types.MergePatchType, []byte(`{"metadata":{"labels":{"updated":"true"}}}`))
@@ -165,6 +165,13 @@ func checkCRPatch(t *testing.T, writer client.Client, role *rbacv1.Role, resourc
 	checkCRAdmission(t, patch, crDenial("update", resource))
 	grantCRWrite(t, role, resource, "update", obj.GetName())
 	checkCRAdmission(t, patch, "")
+
+	remove := func(ctx context.Context) error {
+		return writer.Delete(ctx, obj, client.DryRunAll)
+	}
+	checkCRAdmission(t, remove, crDenial("delete", resource))
+	grantCRWrite(t, role, resource, "delete", obj.GetName())
+	checkCRAdmission(t, remove, "")
 }
 
 func crDenial(verb, resource string) string {
