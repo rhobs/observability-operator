@@ -206,7 +206,9 @@ func testObservabilityInstallerTracing(t *testing.T) {
 		obj := deployManifest(t, doc)
 		f.CleanUp(t, func() { f.K8sClient.Delete(ctx, obj) })
 	}
-	err = jobHasCompleted(t, "verify-traces-traceql-grpc", operandNamespace.Name, time.Minute)
+	// The verify job retries internally for up to ~5 minutes: traces are not
+	// immediately searchable after generation (eventual consistency in Tempo).
+	err = jobHasCompleted(t, "verify-traces-traceql-grpc", operandNamespace.Name, 7*time.Minute)
 	require.NoError(t, err)
 
 	// Delete the resource
