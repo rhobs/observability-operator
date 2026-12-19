@@ -139,6 +139,14 @@ type LoggingConfig struct {
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="OCP Console Log Limit",xDescriptors={"urn:alm:descriptor:com.tectonic.ui:ocpConsoleLogLimit"}
 	LogsLimit int32 `json:"logsLimit,omitempty"`
 
+	// DefaultTimeRange is the initial time range shown by the logging console plugin.
+	// If not specified, the plugin's default time range is used.
+	//
+	// +optional
+	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="Default Time Range"
+	// +kubebuilder:validation:Enum="5m";"15m";"30m";"1h";"2h";"6h";"12h";"1d";"2d";"1w";"2w"
+	DefaultTimeRange string `json:"defaultTimeRange,omitempty"`
+
 	// Timeout is the maximum duration before a query timeout.
 	//
 	// The value is expected to be a sequence of digits followed by an optional unit suffix, which can be 's' (seconds)
