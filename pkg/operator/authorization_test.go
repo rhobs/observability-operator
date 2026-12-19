@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"testing"
 
 	"gotest.tools/v3/assert"
@@ -19,6 +20,8 @@ import (
 type reviewClient struct {
 	client.Writer
 	got    *authorizationv1.SubjectAccessReview
+	checks []authorizationv1.ResourceAttributes
+	grants []authorizationv1.ResourceAttributes
 	status authorizationv1.SubjectAccessReviewStatus
 	err    error
 }
@@ -26,6 +29,11 @@ type reviewClient struct {
 func (c *reviewClient) Create(_ context.Context, obj client.Object, _ ...client.CreateOption) error {
 	c.got = obj.(*authorizationv1.SubjectAccessReview)
 	c.got.Status = c.status
+	if c.grants != nil {
+		attrs := *c.got.Spec.ResourceAttributes
+		c.checks = append(c.checks, attrs)
+		c.got.Status.Allowed = slices.Contains(c.grants, attrs)
+	}
 	return c.err
 }
 
