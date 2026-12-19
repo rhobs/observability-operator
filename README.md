@@ -38,9 +38,9 @@ kubectl create -f ./hack/olm/subscription.yaml
 
 ####  Uninstall
 
-It is easier to use the web console to remove the installed operator.
-Instructions below removes all traces of what was setup in the previous step
-including removing the catalog.
+Use the web console or the commands below to remove the operator and catalog.
+Check for [remaining roles and bindings](docs/user-guides/cr-authorization.md#uninstall).
+
 ```
 oc delete -n operators csv \
     -l operators.coreos.com/observability-operator.operators=
@@ -76,6 +76,9 @@ For more information, about running Observability Operator (ObO) on Kind,
 please refer to the [Developer Docs](./docs/developer.md).
 
 ####  Uninstalling
+
+Check for [remaining roles and bindings](docs/user-guides/cr-authorization.md#uninstall).
+
 ```
 kubectl delete -n operators csv \
     -l operators.coreos.com/observability-operator.operators=

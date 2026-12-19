@@ -169,14 +169,14 @@ To deploy the Perses dashboard feature, the `perses-dashboards` configuration mu
 Besides, when `spec.monitoring.perses.enabled: true`, Accelerator Perses dashboard and Accelerator Perses datasource are both created.
 
 The Cluster Observability Operator creates the following roles:
-- `persesdashboard-editor-role` - read `PersesDashboard` resources. Writing or deleting dashboards requires an additional grant.
+- `persesdashboard-editor-role` - ability to create, read, update and delete `PersesDashboard` Custom Resources under the PersesDashboards tab, and view Perses dashboards presentation in Dashboards (Perses).
 - `persesdashboard-viewer-role` - ability to read `PersesDashboard` Custom Resources under the PersesDashboards tab, and view Perses dashboards presentation in Dashboards (Perses).
-- `persesdatasource-editor-role` - read `PersesDatasource` resources. Writing or deleting datasources requires an additional grant.
+- `persesdatasource-editor-role` - ability to create, read, update and delete `PersesDatasource` Custom Resources under the PersesDatasources tab, and view Perses dashboards with data being loaded from Perses datasource in Dashboards (Perses).
 - `persesdatasource-viewer-role` - ability to read `PersesDatasource` Custom Resources under the PersesDatasources tab, and view Perses dashboards with data being loaded from Perses datasource in Dashboards (Perses).
 - `persesglobaldatasource-editor-role` - ability to create, read, update and delete `PersesGlobalDatasource` Custom Resources under the PersesGlobalDatasources tab, and view Perses dashboards with data being loaded from Perses GlobalDatasource in Dashboards (Perses).
 - `persesglobaldatasource-viewer-role` - ability to read `PersesGlobalDatasource` Custom Resources under the PersesGlobalDatasources tab, and view Perses dashboards with data being loaded from Perses GlobalDatasource in Dashboards (Perses).
 
-A `RoleBinding` grants access to namespaced resources in one project. A `ClusterRoleBinding` grants access across projects. Both types of editor bindings require an additional grant to create, update, patch or delete dashboards and datasources. The check does not apply to `PersesGlobalDatasource`.
+Use a `RoleBinding` for one project or a `ClusterRoleBinding` for all projects. The cluster-scoped `PersesGlobalDatasource` requires a `ClusterRoleBinding`.
 
 Examples:
 - Granting `user1` the `persesdashboard-viewer-role` and `persesdatasource-viewer-role` permissions in the `openshift-cluster-observability-operator`namespace via `RoleBinding`:
@@ -210,12 +210,13 @@ roleRef:
   name: persesdatasource-viewer-role
 ```
 
-- Granting `user1` the `persesdashboard-editor-role` and `persesdatasource-editor-role` permissions via `ClusterRoleBinding`. To let `user1` create, modify or delete resources, also [restore write access in each approved namespace](cr-authorization.md#restore-write-access-for-perses-editors):
+- Granting `user1` dashboard and datasource editor access in `perses-example`:
 ```yaml
-kind: ClusterRoleBinding
+kind: RoleBinding
 apiVersion: rbac.authorization.k8s.io/v1
 metadata:
   name: user1-editor-dashboard
+  namespace: perses-example
 subjects:
   - kind: User
     apiGroup: rbac.authorization.k8s.io
@@ -225,10 +226,11 @@ roleRef:
   kind: ClusterRole
   name: persesdashboard-editor-role
 ---
-kind: ClusterRoleBinding
+kind: RoleBinding
 apiVersion: rbac.authorization.k8s.io/v1
 metadata:
   name: user1-editor-datasource
+  namespace: perses-example
 subjects:
   - kind: User
     apiGroup: rbac.authorization.k8s.io
