@@ -9,6 +9,7 @@ resources:
 - ../operator
 - ../scorecard
 - ../samples
+- user-roles.yaml
 
 images:
 - name: observability-operator
@@ -22,7 +23,19 @@ images:
 # The policy probe relies on COO lacking virtual monitoringstacks create.
 # Server-side apply uses a named PATCH (including the create check).
 # Changing the owner reference on upgrades also requires delete permission.
+# Mark the standalone user roles for administrators to inventory on uninstall.
 patches:
+- patch: |-
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: NOT-USED-BECAUSE-TARGET-IS-SPECIFIED
+      labels:
+        observability.openshift.io/bundled-user-role: "true"
+  target:
+    group: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: (coo-.*-(editor|viewer)|perses(dashboard|datasource|globaldatasource)-(editor|viewer)-role)
 - patch: |-
     - op: add
       path: /spec/template/spec/containers/0/args/-

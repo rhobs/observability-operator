@@ -1,0 +1,102 @@
+# Opt-in roles: bind in the CR's namespace. Do not aggregate into admin, edit
+# or view. Each editor includes both the real API and COO admission grants.
+# PersesDashboard and PersesDatasource use the existing roles in ../perses.
+# For the CSV's internal objects, see docs/user-guides/cr-authorization.md.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: coo-monitoringstack-viewer
+rules:
+- apiGroups: [monitoring.rhobs]
+  resources: [monitoringstacks]
+  verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: coo-monitoringstack-editor
+rules:
+- apiGroups: [monitoring.rhobs]
+  resources: [monitoringstacks]
+  verbs: [get, list, watch, create, update, patch]
+- apiGroups: [authorization.observability.openshift.io]
+  resources: [monitoringstacks]
+  verbs: [create, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: coo-monitoringstack-cross-namespace-editor
+rules:
+- apiGroups: [monitoring.rhobs]
+  resources: [monitoringstacks]
+  verbs: [get, list, watch, create, update, patch]
+- apiGroups: [authorization.observability.openshift.io]
+  resources: [monitoringstacks, monitoringstacks/crossnamespace]
+  verbs: [create, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: coo-monitoringstack-clusterwide-editor
+rules:
+- apiGroups: [monitoring.rhobs]
+  resources: [monitoringstacks]
+  verbs: [get, list, watch, create, update, patch]
+- apiGroups: [authorization.observability.openshift.io]
+  resources: [monitoringstacks, monitoringstacks/crossnamespace, monitoringstacks/clusterrolebindings]
+  verbs: [create, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: coo-servicemonitor-viewer
+rules:
+- apiGroups: [monitoring.rhobs]
+  resources: [servicemonitors]
+  verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: coo-servicemonitor-editor
+rules:
+- apiGroups: [monitoring.rhobs]
+  resources: [servicemonitors]
+  verbs: [get, list, watch, create, update, patch]
+- apiGroups: [authorization.observability.openshift.io]
+  resources: [servicemonitors]
+  verbs: [create, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: coo-servicemonitor-cross-namespace-editor
+rules:
+- apiGroups: [monitoring.rhobs]
+  resources: [servicemonitors]
+  verbs: [get, list, watch, create, update, patch]
+- apiGroups: [authorization.observability.openshift.io]
+  resources: [servicemonitors, servicemonitors/crossnamespace]
+  verbs: [create, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: coo-observabilityinstaller-viewer
+rules:
+- apiGroups: [observability.openshift.io]
+  resources: [observabilityinstallers]
+  verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: coo-observabilityinstaller-editor
+rules:
+- apiGroups: [observability.openshift.io]
+  resources: [observabilityinstallers]
+  verbs: [get, list, watch, create, update, patch]
+- apiGroups: [authorization.observability.openshift.io]
+  resources: [observabilityinstallers]
+  verbs: [create, update]
