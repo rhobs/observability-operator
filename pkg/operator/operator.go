@@ -34,6 +34,7 @@ import (
 	tqctrl "github.com/rhobs/observability-operator/pkg/controllers/monitoring/thanos-querier"
 	obsctrl "github.com/rhobs/observability-operator/pkg/controllers/observability"
 	opctrl "github.com/rhobs/observability-operator/pkg/controllers/operator"
+	opcfgctrl "github.com/rhobs/observability-operator/pkg/controllers/operatorconfig"
 	uictrl "github.com/rhobs/observability-operator/pkg/controllers/uiplugin"
 	ctrlutil "github.com/rhobs/observability-operator/pkg/controllers/util"
 )
@@ -300,8 +301,24 @@ func New(ctx context.Context, cfg *OperatorConfiguration) (*Operator, error) {
 			// it can create a ServiceMonitor that
 			// can be scraped by the OCP in-cluster
 			// stack
-			&v1.Service{}: cache.ByObject{
+			&v1.Service{}: {
 				Label: labels.SelectorFromSet(map[string]string{ctrlutil.NameLabel: ctrlutil.OpName}),
+			},
+			// The prometheus-operator config controller reads an
+			// admin-provided ConfigMap which carries no label, so the default
+			// label selector is relaxed in the operator namespace only.
+			// ConfigMaps of every other namespace keep the default selector:
+			// controllers do create and read ConfigMaps outside of the
+			// operator namespace, so the informer has to stay cluster wide.
+			// Note that the namespace configurations below take precedence
+			// over the Label and Field fields of ByObject, which is why the
+			// selector is set in the per-namespace configuration.
+			&v1.ConfigMap{}: {
+				Namespaces: map[string]cache.Config{
+					cfg.Namespace: {LabelSelector: labels.Everything()},
+					// An empty configuration inherits DefaultLabelSelector.
+					cache.AllNamespaces: {},
+				},
 			},
 		},
 	}
@@ -346,6 +363,13 @@ func New(ctx context.Context, cfg *OperatorConfiguration) (*Operator, error) {
 
 	if err := tqctrl.RegisterWithManager(mgr, tqctrl.Options{Thanos: cfg.ThanosQuerier}); err != nil {
 		return nil, fmt.Errorf("unable to register the thanos querier controller with the manager: %w", err)
+	}
+
+	// The prometheus-operator deployment, which this controller configures,
+	// ships with both the Kubernetes and the OpenShift variants, hence the
+	// controller isn't gated on the OpenShift feature gate.
+	if err := opcfgctrl.RegisterWithManager(mgr, cfg.Namespace); err != nil {
+		return nil, fmt.Errorf("unable to register the operator config controller with the manager: %w", err)
 	}
 
 	if cfg.FeatureGates.OpenShift.Enabled {
