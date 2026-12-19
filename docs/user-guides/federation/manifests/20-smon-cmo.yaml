@@ -44,7 +44,10 @@ spec:
     scheme: https
     path: "/federate"
 
-    bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+    authorization:
+      credentials:
+        name: federation-reader
+        key: token
 
     tlsConfig:
       serverName: prometheus-k8s.openshift-monitoring.svc

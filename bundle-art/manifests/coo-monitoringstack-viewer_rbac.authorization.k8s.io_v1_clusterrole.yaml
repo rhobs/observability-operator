@@ -1,0 +1,16 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  creationTimestamp: null
+  labels:
+    observability.openshift.io/bundled-user-role: "true"
+  name: coo-monitoringstack-viewer
+rules:
+- apiGroups:
+  - monitoring.rhobs
+  resources:
+  - monitoringstacks
+  verbs:
+  - get
+  - list
+  - watch

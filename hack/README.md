@@ -26,7 +26,7 @@ make tools
 ./hack/setup-e2e-env.sh
 
 # CI-friendly setup (skip host checks, use specific versions)
-./hack/setup-e2e-env.sh --skip-host-check --kind-version v0.23.0
+./hack/setup-e2e-env.sh --skip-host-check --kind-version v0.29.0
 
 # Only validate prerequisites, don't install anything
 ./hack/setup-e2e-env.sh --validate-only
@@ -37,8 +37,8 @@ make tools
 # Install additional packages (any system packages)
 ./hack/setup-e2e-env.sh curl jq tree htop
 
-# Custom cluster configuration
-./hack/setup-e2e-env.sh --cluster-name my-test --kind-image kindest/node:v1.25.0
+# Custom cluster configuration (Kubernetes 1.30+ with policy admission)
+./hack/setup-e2e-env.sh --cluster-name my-test --kind-image kindest/node:v1.33.1
 ```
 
 ### Options
@@ -54,8 +54,8 @@ make tools
 | `--no-registry` | Skip local registry setup | |
 | `--skip-host-check` | Skip /etc/hosts validation (for CI) | |
 | `--cluster-name NAME` | Kind cluster name | `obs-operator` |
-| `--kind-version VERSION` | Kind version to install | `v0.23.0` |
-| `--kind-image IMAGE` | Kind node image | `kindest/node:v1.24.0` |
+| `--kind-version VERSION` | Kind version to install | `v0.29.0` |
+| `--kind-image IMAGE` | Kind node image | `kindest/node:v1.33.1` |
 | `--kubeconfig PATH` | Kubeconfig file path | `~/.kube/kind/obs-operator` |
 
 
@@ -105,4 +105,4 @@ GitHub Actions use this same script via `.github/e2e-tests-olm/action.yaml`. Not
       --kind-image ${{ inputs.kind-image }}
 ```
 
-This ensures both local development and CI use identical setup procedures, preventing config drift and test result differences. 
+This ensures both local development and CI use identical setup procedures, preventing config drift and test result differences.

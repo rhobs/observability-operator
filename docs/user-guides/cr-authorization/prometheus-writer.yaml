@@ -1,0 +1,11 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: prometheus-writer
+rules:
+- apiGroups: [monitoring.rhobs]
+  resources: [prometheuses]
+  verbs: [get, list, watch, create, update, patch]
+- apiGroups: [authorization.observability.openshift.io]
+  resources: [prometheuses]
+  verbs: [create, update]
