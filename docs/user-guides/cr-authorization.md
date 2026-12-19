@@ -55,7 +55,7 @@ needs no CRDs. The bundled editors supply both grants. COO admission excludes
 | [Delete](#delegate-deletion) | `delete` | `delete` |
 
 Some clients also need `get`. `cluster-admin` and some wildcard grants
-satisfy both checks, including file access. Site policies
+satisfy both checks, including file access. [Site policies](#optional-site-policies)
 still apply.
 
 ## Choose a monitoring scope
@@ -272,6 +272,42 @@ create. Do not grant COO virtual `create` on `monitoringstacks` in the probe
 namespace. If placement excludes the installation namespace, set
 `COO_ADMISSION_PROBE_NAMESPACE` to an existing approved namespace before
 upgrading (on Classic, use `spec.config.env` in the Subscription).
+
+## Optional site policies
+
+Administrators can apply these [mitigation examples](https://access.redhat.com/kb/7151109)
+on Kubernetes 1.30+ with policy admission enabled. COO does not install them
+or implement them in its fallback webhook. Keep existing site restrictions
+in place. In `Deny` mode:
+
+* [Workload ServiceAccounts](coo-admission-policies/workload-service-accounts.yaml)
+  limits workload writes to listed controllers in dedicated namespaces.
+  It covers all ServiceAccounts, including `default`. Only nodes can request
+  Pod-bound tokens and only the listed pull-secrets controller can request
+  Secret-bound tokens. Check controller identities, including the OLM installer,
+  and verify token rotation before enforcing.
+* [Approved namespaces](coo-admission-policies/approved-namespaces.yaml) restricts
+  create, update and delete for nine CR types, excluding ServiceMonitor.
+  Include the probe and generated children. Migrate other CRs first: the policy
+  can also block finalization and namespace removal.
+* [No automatic ClusterRoleBindings](coo-admission-policies/no-cluster-role-bindings.yaml)
+  requires explicit `NoClusterRoleBindings` on every stack create and update,
+  even for local stacks. [Check discovery](#scope-target-discovery), update
+  existing stacks and verify obsolete bindings are gone.
+
+Customize one file at a time. Each binding starts in `Audit`, recording
+violations without blocking requests. For example:
+
+```sh
+oc apply --dry-run=server -f workload-service-accounts.yaml
+oc apply -f workload-service-accounts.yaml
+oc get validatingadmissionpolicy coo-workload-service-accounts -o yaml
+```
+
+Check type warnings and audit records for `validation.policy.admission.k8s.io/validation_failure`.
+Test expected writes, reconciliation and cleanup. To enforce, set
+`spec.validationActions: [Deny, Audit]` on the binding in your copy, reapply
+and repeat the checks. Restore `[Audit]` to stop enforcement.
 
 ## Uninstall
 

@@ -7,7 +7,7 @@
 This example deploys a MonitoringStack in the `federate-cmo` namespace and ingests
 only a selected set of metrics from the in-cluster Prometheus stack.
 
-Use a dedicated namespace and
+Use a [dedicated namespace](cr-authorization.md#optional-site-policies) and
 restrict workload and scrape configuration writes to trusted identities.
 
 ## Steps
