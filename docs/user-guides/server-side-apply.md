@@ -14,6 +14,26 @@ Server Side Apply [\[1\]](#ref-ssa-k8s) allows declarative configuration managem
 
 #  Using SSA to customize `Prometheus` resource generated from MonitoringStack <a name="customize-prometheus"></a>
 
+Stack editors need a separate grant to patch the generated Prometheus CR.
+To limit access to `sample-monitoring-stack`, bind a `Role` with these
+rules in `obo-demo`:
+
+```yaml
+rules:
+- apiGroups: [monitoring.rhobs]
+  resources: [prometheuses]
+  resourceNames: [sample-monitoring-stack]
+  verbs: [get, patch]
+- apiGroups: [authorization.observability.openshift.io]
+  resources: [prometheuses]
+  resourceNames: [sample-monitoring-stack]
+  verbs: [update]
+```
+
+For cross-namespace instances, add `prometheuses/crossnamespace` to the
+virtual rule. Prometheus is an internal API with no bundled editor.
+For an administrator-managed grant covering a namespace, see
+[Direct operand access](cr-authorization.md#direct-operand-access).
 
 ## Setup <a name="setup"></a>
  - Setup a cluster with following MonitoringStack spec
@@ -34,11 +54,11 @@ spec:
       app: demo
 ```
 
-This will generate a Prometheus resource named `sample-monitoring-stack` in `obo-demo` namespace.
+Inspect the managed fields of the generated Prometheus CR:
 
-Get the managed fields of the generated Prometheus resource using command 
 ```sh
-oc -n obo-demo get Prometheus.monitoring.rhobs -oyaml --show-managed-fields
+oc -n obo-demo get prometheuses.monitoring.rhobs sample-monitoring-stack \
+  -o yaml --show-managed-fields
 ```
 
 ```yaml
@@ -229,10 +249,10 @@ spec:
   logLevel: info
 ```
 
-Verify by:
+Verify the log level:
 
 ```sh
-$ oc -n obo-demo get Prometheus.monitoring.rhobs -o=jsonpath='{.items[0].spec.logLevel}' 
+$ oc -n obo-demo get prometheuses.monitoring.rhobs sample-monitoring-stack -o jsonpath='{.spec.logLevel}'
 info
 ```
 

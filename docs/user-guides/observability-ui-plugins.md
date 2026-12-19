@@ -176,7 +176,7 @@ The Cluster Observability Operator creates the following roles:
 - `persesglobaldatasource-editor-role` - ability to create, read, update and delete `PersesGlobalDatasource` Custom Resources under the PersesGlobalDatasources tab, and view Perses dashboards with data being loaded from Perses GlobalDatasource in Dashboards (Perses).
 - `persesglobaldatasource-viewer-role` - ability to read `PersesGlobalDatasource` Custom Resources under the PersesGlobalDatasources tab, and view Perses dashboards with data being loaded from Perses GlobalDatasource in Dashboards (Perses).
 
-When assigned via `ClusterRoleBinding`, a user has access to all Perses dashboards and datasources in all namespaces/projects. When assigned via `RoleBinding`, user has access to all Perses dashboards and datasources in the given namespace/project.
+Use a `RoleBinding` for one project or a `ClusterRoleBinding` for all projects. The cluster-scoped `PersesGlobalDatasource` requires a `ClusterRoleBinding`.
 
 Examples:
 - Granting `user1` the `persesdashboard-viewer-role` and `persesdatasource-viewer-role` permissions in the `openshift-cluster-observability-operator`namespace via `RoleBinding`:
@@ -194,7 +194,7 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: persesdashboard-viewer-role
-
+---
 kind: RoleBinding
 apiVersion: rbac.authorization.k8s.io/v1
 metadata:
@@ -210,12 +210,13 @@ roleRef:
   name: persesdatasource-viewer-role
 ```
 
-- Granting `user1` the `persesdashboard-editor-role` and `persesdatasource-editor-role` permissions via `ClusterRoleBinding`:
+- Granting `user1` dashboard and datasource editor access in `perses-example`:
 ```yaml
-kind: ClusterRoleBinding
+kind: RoleBinding
 apiVersion: rbac.authorization.k8s.io/v1
 metadata:
   name: user1-editor-dashboard
+  namespace: perses-example
 subjects:
   - kind: User
     apiGroup: rbac.authorization.k8s.io
@@ -224,11 +225,12 @@ roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
   name: persesdashboard-editor-role
-
-kind: ClusterRoleBinding
+---
+kind: RoleBinding
 apiVersion: rbac.authorization.k8s.io/v1
 metadata:
   name: user1-editor-datasource
+  namespace: perses-example
 subjects:
   - kind: User
     apiGroup: rbac.authorization.k8s.io

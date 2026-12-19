@@ -1,0 +1,38 @@
+# Optional stricter placement. Include the admission probe namespace and all
+# approved CR and generated child namespaces before enforcement.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: coo-approved-namespaces
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    matchPolicy: Exact
+    resourceRules:
+    - apiGroups: [monitoring.rhobs]
+      apiVersions: ["*"]
+      operations: [CREATE, UPDATE, DELETE]
+      resources: [monitoringstacks, prometheuses, prometheusagents, alertmanagers, thanosrulers]
+      scope: Namespaced
+    - apiGroups: [observability.openshift.io]
+      apiVersions: ["*"]
+      operations: [CREATE, UPDATE, DELETE]
+      resources: [observabilityinstallers]
+      scope: Namespaced
+    - apiGroups: [perses.dev]
+      apiVersions: ["*"]
+      operations: [CREATE, UPDATE, DELETE]
+      resources: [perses, persesdatasources, persesdashboards]
+      scope: Namespaced
+  validations:
+  - expression: "request.namespace in ['openshift-cluster-observability-operator']"
+    reason: Forbidden
+    message: COO resources may only be written in approved namespaces.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: coo-approved-namespaces
+spec:
+  policyName: coo-approved-namespaces
+  validationActions: [Audit]

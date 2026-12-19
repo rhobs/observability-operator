@@ -47,14 +47,26 @@ install_obo() {
 		subscription.operators.coreos.com observability-operator --timeout=60s
 
 	ok "ObO subscription is ready"
-	wait_for_operators_ready "$OPERATORS_NS"
-
+	# On Kubernetes < 1.30 COO needs OpenShift mode for service-ca before
+	# the operator Deployment can become ready.
 	enable_ocp
+	wait_for_operators_ready "$OPERATORS_NS"
 }
 
 enable_ocp() {
-  # Get ObO CSV json file
-  CSV_NAME=$(oc -n "$OPERATORS_NS" get sub observability-operator -o jsonpath='{.status.installedCSV}')
+  # Older oc clients lack wait --for=create. Use the target CSV because
+  # installedCSV may not be set until the operator is ready.
+  local attempt CSV_NAME
+  for ((attempt=0; attempt<60; attempt++)); do
+    CSV_NAME=$(oc -n "$OPERATORS_NS" get sub observability-operator -o jsonpath='{.status.currentCSV}')
+    if [[ -n "$CSV_NAME" ]] && oc -n "$OPERATORS_NS" get "csv/$CSV_NAME" -o name >/dev/null 2>&1; then
+      break
+    fi
+    sleep 5
+  done
+  if ((attempt == 60)); then
+    die "Timed out waiting for the observability-operator CSV"
+  fi
   CSV_JSON_FILE=$(mktemp /tmp/"$CSV_NAME"XXXXXX.json)
   if [ -e "$CSV_JSON_FILE" ]; then
     rm -f "$CSV_JSON_FILE"
@@ -78,7 +90,7 @@ enable_ocp() {
       echo "oc apply failed (attempt $((retry_count+1))/$max_retries), retrying..."
     fi
     sleep 10
-    ((retry_count++))
+    ((++retry_count))
     if [ "$retry_count" -eq "$max_retries" ]; then
       err "Failed to update CSV ${CSV_NAME} after $max_retries attempts"
       exit 1
