@@ -8,6 +8,7 @@ metadata:
     app.kubernetes.io/instance: persesdashboard-viewer-role
     app.kubernetes.io/name: clusterrole
     app.kubernetes.io/part-of: perses-operator
+    observability.openshift.io/bundled-user-role: "true"
   name: persesdashboard-viewer-role
 rules:
 - apiGroups:

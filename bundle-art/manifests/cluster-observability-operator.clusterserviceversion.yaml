@@ -43,7 +43,7 @@ metadata:
     certified: 'false'
     console.openshift.io/operator-monitoring-default: 'true'
     containerImage: observability-operator:1.5.7
-    createdAt: '2026-12-15T09:45:09Z'
+    createdAt: '2026-12-16T16:24:51Z'
     description: A Go based Kubernetes operator to setup and manage highly available Monitoring Stack using Prometheus, Alertmanager and Thanos Querier.
     operatorframework.io/cluster-monitoring: 'true'
     operatorframework.io/suggested-namespace: openshift-cluster-observability-operator
@@ -320,9 +320,13 @@ spec:
           - authorization.observability.openshift.io
           resources:
           - alertmanagers
+          - alertmanagers/crossnamespace
           - prometheuses
+          - prometheuses/crossnamespace
           - prometheusagents
+          - prometheusagents/crossnamespace
           - thanosrulers
+          - thanosrulers/crossnamespace
           verbs:
           - update
         serviceAccountName: obo-prometheus-operator
@@ -797,14 +801,19 @@ spec:
           - authorization.observability.openshift.io
           resources:
           - monitoringstacks
+          - monitoringstacks/crossnamespace
+          - monitoringstacks/clusterrolebindings
           - observabilityinstallers
+          - servicemonitors/crossnamespace
           verbs:
           - update
         - apiGroups:
           - authorization.observability.openshift.io
           resources:
           - alertmanagers
+          - alertmanagers/crossnamespace
           - prometheuses
+          - prometheuses/crossnamespace
           - servicemonitors
           - perses
           - persesdashboards
@@ -816,6 +825,7 @@ spec:
           - authorization.observability.openshift.io
           resources:
           - alertmanagers
+          - alertmanagers/crossnamespace
           - perses
           - persesdashboards
           - persesdatasources
@@ -1404,9 +1414,10 @@ spec:
     conversionCRDs:
     - perses.perses.dev
     - persesdashboards.perses.dev
+    - persesdatasources.perses.dev
     - persesglobaldatasources.perses.dev
     deploymentName: perses-operator
-    generateName: cpersespersesdashboardspersesglobaldatasources.kb.io
+    generateName: cpersespersesdashboardspersesdatasourcespersesglobaldatasources.kb.io
     sideEffects: None
     targetPort: 9443
     type: ConversionWebhook
