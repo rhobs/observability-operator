@@ -99,7 +99,7 @@ func PluginInfoBuilder(ctx context.Context, k client.Client, dk dynamic.Interfac
 
 	case uiv1alpha1.TypeMonitoring:
 		pluginInfo, err = createMonitoringPluginInfo(plugin, namespace, plugin.Name, image, compatibilityInfo.Features, pluginConf.Images["health-analyzer"], pluginConf.Images["perses"])
-		if err != nil {
+		if err != nil && (pluginInfo == nil || !pluginInfo.AreMonitoringFeatsDisabled) {
 			return nil, err
 		}
 

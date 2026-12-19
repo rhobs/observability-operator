@@ -2,9 +2,12 @@ package uiplugin
 
 import (
 	"context"
+	"encoding/json"
 	"sort"
 	"testing"
 
+	"github.com/go-logr/logr"
+	"gotest.tools/v3/assert"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -17,7 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	uiv1alpha1 "github.com/rhobs/observability-operator/pkg/apis/uiplugin/v1alpha1"
-	"gotest.tools/v3/assert"
+	"github.com/rhobs/observability-operator/pkg/reconciler"
 )
 
 type expectedNetworkPolicyIngressRule struct {
@@ -219,6 +222,7 @@ func TestPluginNetworkPolicyReconcilers_ReconcileExpectedPolicies(t *testing.T) 
 		korrel8rEnabled       bool
 		healthAnalyzerEnabled bool
 		persesEnabled         bool
+		sharedScope           bool
 		expectedPolicyNames   []string
 	}{
 		{
@@ -227,6 +231,14 @@ func TestPluginNetworkPolicyReconcilers_ReconcileExpectedPolicies(t *testing.T) 
 			pluginType:          uiv1alpha1.TypeTroubleshootingPanel,
 			korrel8rEnabled:     true,
 			expectedPolicyNames: []string{"korrel8r-network-policy", "troubleshooting-panel-network-policy"},
+		},
+		{
+			name:                "troubleshooting on the shared path leaves the korrel8r policy alone",
+			pluginName:          "troubleshooting-panel",
+			pluginType:          uiv1alpha1.TypeTroubleshootingPanel,
+			korrel8rEnabled:     true,
+			sharedScope:         true,
+			expectedPolicyNames: []string{"troubleshooting-panel-network-policy"},
 		},
 		{
 			name:                "troubleshooting with korrel8r disabled",
@@ -273,7 +285,29 @@ func TestPluginNetworkPolicyReconcilers_ReconcileExpectedPolicies(t *testing.T) 
 			}
 			client := newNetworkPolicyRecordingClient()
 
-			reconcilers := pluginNetworkPolicyReconcilers(plugin, UIPluginInfo{Name: tc.pluginName}, "openshift-operators", client, tc.korrel8rEnabled, tc.healthAnalyzerEnabled, tc.persesEnabled)
+			info := UIPluginInfo{Name: tc.pluginName, ResourceNamespace: "openshift-operators"}
+			if tc.korrel8rEnabled {
+				info.Korrel8rImage = "korrel8r"
+			}
+			if tc.healthAnalyzerEnabled || tc.persesEnabled {
+				plugin.Spec.Monitoring = &uiv1alpha1.MonitoringConfig{}
+			}
+			if tc.healthAnalyzerEnabled {
+				info.HealthAnalyzerImage = "health"
+				plugin.Spec.Monitoring.ClusterHealthAnalyzer = &uiv1alpha1.ClusterHealthAnalyzerReference{Enabled: true}
+			}
+			if tc.persesEnabled {
+				info.PersesImage = "perses"
+				plugin.Spec.Monitoring.Perses = &uiv1alpha1.PersesReference{Enabled: true}
+			}
+			backend := pluginBackendReconcilers
+			if tc.sharedScope {
+				backend = sharedBackendReconcilers
+			}
+			reconcilers := []reconciler.Reconciler{
+				reconciler.NewNetworkPolicyUpdater(newPluginBackendNetworkPolicy(tc.pluginName, tc.pluginType, info.ResourceNamespace), plugin, client),
+			}
+			reconcilers = append(reconcilers, backend(plugin, info, logr.Discard(), client)...)
 			for _, reconciler := range reconcilers {
 				assert.NilError(t, reconciler.Reconcile(context.Background(), client, networkPolicyTestScheme(t)))
 			}
@@ -304,7 +338,10 @@ func (c *networkPolicyRecordingClient) Get(_ context.Context, key client.ObjectK
 }
 
 func (c *networkPolicyRecordingClient) Create(_ context.Context, obj client.Object, _ ...client.CreateOption) error {
-	policy := obj.(*networkingv1.NetworkPolicy)
+	policy, ok := obj.(*networkingv1.NetworkPolicy)
+	if !ok {
+		return nil
+	}
 	key := client.ObjectKeyFromObject(policy)
 	if _, ok := c.policies[key]; ok {
 		return apierrors.NewAlreadyExists(schema.GroupResource{Group: networkingv1.GroupName, Resource: "networkpolicies"}, policy.Name)
@@ -315,9 +352,21 @@ func (c *networkPolicyRecordingClient) Create(_ context.Context, obj client.Obje
 	c.policies[key] = policy.DeepCopy()
 	return nil
 }
-
-func (c *networkPolicyRecordingClient) Apply(_ context.Context, _ runtime.ApplyConfiguration, _ ...client.ApplyOption) error {
+func (c *networkPolicyRecordingClient) Delete(_ context.Context, obj client.Object, _ ...client.DeleteOption) error {
+	policy, ok := obj.(*networkingv1.NetworkPolicy)
+	if !ok {
+		return nil
+	}
+	delete(c.policies, client.ObjectKeyFromObject(policy))
 	return nil
+}
+
+func (c *networkPolicyRecordingClient) Apply(_ context.Context, obj runtime.ApplyConfiguration, _ ...client.ApplyOption) error {
+	raw, err := json.Marshal(obj)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, obj)
 }
 
 func (c *networkPolicyRecordingClient) policyNames() []string {

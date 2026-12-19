@@ -43,6 +43,63 @@ func TestCompatibilityMatrixMaxVersions(t *testing.T) {
 	}
 }
 
+var sharedSignalTypes = []uiv1alpha1.UIPluginType{
+	uiv1alpha1.TypeMonitoring, uiv1alpha1.TypeLogging,
+	uiv1alpha1.TypeDistributedTracing, uiv1alpha1.TypeTroubleshootingPanel,
+}
+
+// Every GA signal serves from the shared frontend. An entry that loses
+// SharedDeployment would silently move its users back to a per-CR frontend.
+func TestCompatibilityMatrixSharedDeployment(t *testing.T) {
+	for _, tc := range []struct {
+		clusterVersion string
+		shared         bool
+	}{
+		{clusterVersion: "4.21.0", shared: false},
+		{clusterVersion: "4.22.0-0.nightly-2026-01-01", shared: true},
+		{clusterVersion: "4.22.0", shared: true},
+		{clusterVersion: "4.24.0", shared: true},
+		{clusterVersion: "5.2.0", shared: true},
+	} {
+		t.Run(tc.clusterVersion, func(t *testing.T) {
+			assert.Equal(t, sharedDeploymentEnabled(tc.clusterVersion), tc.shared)
+			for _, pluginType := range sharedSignalTypes {
+				entry, err := lookupImageAndFeatures(pluginType, tc.clusterVersion)
+				assert.Equal(t, err == nil && entry.SharedDeployment, tc.shared, "%s", pluginType)
+			}
+		})
+	}
+}
+
+// An all-off matrix is not an empty contributor set: the controller must take
+// no shared action at all rather than tear the shared frontend down.
+func TestCompatibilityMatrixWithoutSharedSignals(t *testing.T) {
+	disableSharedSignalForTest(t, sharedSignalTypes...)
+	assert.Assert(t, !sharedDeploymentEnabled("4.22.0"))
+}
+
+// Shared signals run in the merged frontend, whatever per-CR image their
+// compatibility entry names for the legacy path.
+func TestSharedSignalsRenderTheMergedImage(t *testing.T) {
+	for _, pluginType := range sharedSignalTypes {
+		t.Run(string(pluginType), func(t *testing.T) {
+			plugin := cleanupTestSignalPlugin(string(pluginType), pluginType)
+			switch pluginType {
+			case uiv1alpha1.TypeMonitoring:
+				plugin = reconcileTestMonitoring("monitoring")
+			case uiv1alpha1.TypeLogging:
+				plugin = reconcileTestLogging(t, "logging")
+			}
+			rm := sharedReconcileTestManager(t, plugin)
+			plan, err := rm.planSharedReconciliation(t.Context())
+			assert.NilError(t, err)
+			assert.Equal(t, len(plan.Legacy), 0)
+			assert.Assert(t, plan.State != nil, "%v", plan.Errors)
+			assert.Equal(t, plan.State.Info.Image, rm.pluginConf.Images["ui-monitoring"])
+		})
+	}
+}
+
 func TestLookupImageAndFeatures(t *testing.T) {
 	for _, tc := range []struct {
 		pluginType       uiv1alpha1.UIPluginType

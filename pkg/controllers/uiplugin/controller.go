@@ -2,6 +2,7 @@ package uiplugin
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/util/retry"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -65,7 +67,7 @@ const (
 
 // RBAC for managing observability ui plugin objects
 //+kubebuilder:rbac:groups=apps,resources=deployments,verbs=list;watch;create;update;patch;delete
-//+kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles;rolebindings,verbs=list;watch;create;update;delete;patch
+//+kubebuilder:rbac:groups=rbac.authorization.k8s.io,resources=roles;rolebindings;clusterroles;clusterrolebindings,verbs=list;watch;create;update;delete;patch
 //+kubebuilder:rbac:groups="",resources=serviceaccounts;services;configmaps,verbs=get;list;watch;create;update;patch;delete
 
 // RBAC for managing Console CRs
@@ -144,17 +146,22 @@ func RegisterWithManager(mgr ctrl.Manager, opts Options) error {
 
 	ctrlBuilder := ctrl.NewControllerManagedBy(mgr).
 		For(&uiv1alpha1.UIPlugin{}).
-		Owns(&appsv1.Deployment{}, generationChanged).
-		Owns(&v1.Service{}, generationChanged).
-		Owns(&v1.ServiceAccount{}, generationChanged).
-		Owns(&networkingv1.NetworkPolicy{}, resourceVersionChanged).
-		Owns(&rbacv1.Role{}, generationChanged).
-		Owns(&rbacv1.RoleBinding{}, generationChanged).
+		// Shared frontend resources have non-controller owners. Match every
+		// contributing CR, including for Deployment availability transitions.
+		Owns(&appsv1.Deployment{}, resourceVersionChanged, builder.MatchEveryOwner).
+		Owns(&v1.Service{}, generationChanged, builder.MatchEveryOwner).
+		Owns(&v1.ServiceAccount{}, generationChanged, builder.MatchEveryOwner).
+		Owns(&v1.ConfigMap{}, resourceVersionChanged, builder.MatchEveryOwner).
+		Owns(&networkingv1.NetworkPolicy{}, resourceVersionChanged, builder.MatchEveryOwner).
+		Owns(&rbacv1.Role{}, generationChanged, builder.MatchEveryOwner).
+		Owns(&rbacv1.RoleBinding{}, generationChanged, builder.MatchEveryOwner).
+		Owns(&rbacv1.ClusterRole{}, generationChanged, builder.MatchEveryOwner).
+		Owns(&rbacv1.ClusterRoleBinding{}, generationChanged, builder.MatchEveryOwner).
 		Owns(&persesv1alpha2.Perses{}, generationChanged).
 		Owns(&persesv1alpha2.PersesDashboard{}, generationChanged).
 		Owns(&persesv1alpha2.PersesDatasource{}, generationChanged).
 		Owns(&persesv1alpha2.PersesGlobalDatasource{}, generationChanged).
-		Owns(&osv1.ConsolePlugin{}, generationChanged)
+		Owns(&osv1.ConsolePlugin{}, generationChanged, builder.MatchEveryOwner)
 
 	return ctrlBuilder.Complete(rm)
 }
@@ -176,98 +183,97 @@ func (rm resourceManager) Reconcile(ctx context.Context, req ctrl.Request) (ctrl
 
 	logger.Info("Reconciling observability UI plugin")
 
-	plugin, err := rm.getUIPlugin(ctx, req)
-	if err != nil {
-		// retry since some error has occurred
-		return ctrl.Result{}, err
+	// No compatible shared signal means no shared writes, including empty-plan teardown.
+	sharedEnabled := sharedDeploymentEnabled(rm.clusterVersion)
+	var sharedResult ctrl.Result
+	var sharedErr error
+	if sharedEnabled {
+		sharedResult, sharedErr = rm.reconcileSharedUIPlugins(ctx)
 	}
-
-	if plugin == nil {
-		// no such obs ui plugin, so stop here
-		return ctrl.Result{}, nil
+	requestedResult, requestedErr := rm.reconcileRequestedUIPlugin(ctx, req, sharedEnabled)
+	if sharedResult.RequeueAfter > 0 && (requestedResult.RequeueAfter == 0 || sharedResult.RequeueAfter < requestedResult.RequeueAfter) {
+		requestedResult.RequeueAfter = sharedResult.RequeueAfter
 	}
+	return requestedResult, errors.Join(sharedErr, requestedErr)
+}
 
-	// Check if the plugin is being deleted
-	if !plugin.ObjectMeta.DeletionTimestamp.IsZero() {
-		logger.V(6).Info("deregistering plugin from the console")
-		if err := rm.deregisterPluginFromConsole(ctx, pluginTypeToConsoleName[plugin.Spec.Type]); err != nil {
-			logger.V(3).Info("best-effort console deregistration failed during deletion", "error", err)
+func (rm resourceManager) reconcileRequestedUIPlugin(ctx context.Context, req ctrl.Request, sharedEnabled bool) (ctrl.Result, error) {
+	// A cache miss must not withdraw a live or recently recreated CR's registration.
+	plugin := &uiv1alpha1.UIPlugin{}
+	if err := rm.apiReader.Get(ctx, req.NamespacedName, plugin); err != nil {
+		if sharedEnabled && apierrors.IsNotFound(err) {
+			return ctrl.Result{}, rm.retireWithdrawnRegistration(ctx, req.Name, "")
 		}
-
-		if err := rm.removeLegacyFinalizer(ctx, plugin); err != nil {
-			return ctrl.Result{}, err
-		}
-
-		logger.V(6).Info("skipping reconcile since object is already scheduled for deletion")
-		return ctrl.Result{}, nil
+		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 
-	// Auto-cleanup deprecated Dashboards UIPlugin type on upgrade.
-	//nolint:staticcheck // needed for de registration
-	if plugin.Spec.Type == uiv1alpha1.TypeDashboards {
-		logger.Info("Dashboards UIPlugin type is deprecated; deleting CR to clean up resources")
-		if err := rm.k8sClient.Delete(ctx, plugin); err != nil {
-			if !apierrors.IsNotFound(err) {
+	entry, lookupErr := lookupImageAndFeatures(plugin.Spec.Type, rm.clusterVersion)
+	if sharedEnabled && routesToShared(plugin.Spec.Type, entry, lookupErr) {
+		// The obsolete finalizer must not block GC while a new sole owner
+		// waits for shared resource names to become available.
+		if !plugin.DeletionTimestamp.IsZero() {
+			if err := rm.retireWithdrawnRegistration(ctx, plugin.Name, plugin.UID); err != nil {
 				return ctrl.Result{}, err
 			}
+			return ctrl.Result{}, rm.removeLegacyFinalizer(ctx, plugin)
 		}
 		return ctrl.Result{}, nil
+	}
+	logger := rm.logger.WithValues("plugin", req.NamespacedName)
+	if !plugin.DeletionTimestamp.IsZero() {
+		return ctrl.Result{}, rm.reconcileLegacyDeletion(ctx, plugin)
+	}
+
+	//nolint:staticcheck // Retained to remove deprecated CRs during upgrades.
+	if plugin.Spec.Type == uiv1alpha1.TypeDashboards {
+		logger.Info("Dashboards UIPlugin type is deprecated; deleting CR to clean up resources")
+		return ctrl.Result{}, client.IgnoreNotFound(rm.k8sClient.Delete(ctx, plugin))
 	}
 
 	if err := rm.removeLegacyFinalizer(ctx, plugin); err != nil {
 		return ctrl.Result{}, err
 	}
 
-	compatibilityInfo, err := lookupImageAndFeatures(plugin.Spec.Type, rm.clusterVersion)
-	if err != nil {
-		return rm.updateStatus(ctx, req, plugin, err), err
+	if lookupErr != nil {
+		return rm.updateStatus(ctx, req, plugin, lookupErr), lookupErr
 	}
 
-	if plugin.Annotations == nil {
-		plugin.Annotations = map[string]string{}
-		plugin.Annotations["observability.openshift.io/api-support"] = string(compatibilityInfo.SupportLevel)
-
-		if err := rm.k8sClient.Update(ctx, plugin); err != nil {
-			return ctrl.Result{}, err
-		}
-		// Upon changes to the uiplugin, reconciliation will happen anyways, so just return early
-		// and let the reconciliation handle the further changes
-		return ctrl.Result{}, nil
-	} else if plugin.Annotations["observability.openshift.io/api-support"] != string(compatibilityInfo.SupportLevel) {
-		plugin.Annotations["observability.openshift.io/api-support"] = string(compatibilityInfo.SupportLevel)
-
-		if err := rm.k8sClient.Update(ctx, plugin); err != nil {
-			return ctrl.Result{}, err
-		}
-		return ctrl.Result{}, nil
+	if changed, err := rm.updateSupportAnnotation(ctx, plugin, entry.SupportLevel); changed || err != nil {
+		return ctrl.Result{}, err
 	}
 
-	pluginInfo, pluginInfoErr := PluginInfoBuilder(ctx, rm.k8sClient, rm.k8sDynamicClient, plugin, rm.pluginConf, compatibilityInfo, rm.logger)
+	return rm.reconcileLegacyFrontend(ctx, req, plugin, entry)
+}
 
+func (rm resourceManager) reconcileLegacyDeletion(ctx context.Context, plugin *uiv1alpha1.UIPlugin) error {
+	if err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		return client.IgnoreNotFound(rm.deregisterPluginFromConsole(ctx, pluginTypeToConsoleName[plugin.Spec.Type]))
+	}); err != nil {
+		return err
+	}
+	return rm.removeLegacyFinalizer(ctx, plugin)
+}
+
+func (rm resourceManager) reconcileLegacyFrontend(ctx context.Context, req ctrl.Request, plugin *uiv1alpha1.UIPlugin, entry CompatibilityEntry) (ctrl.Result, error) {
+	pluginInfo, pluginInfoErr := PluginInfoBuilder(ctx, rm.k8sClient, rm.k8sDynamicClient, plugin, rm.pluginConf, entry, rm.logger)
+	var applyErr error
 	if pluginInfo != nil {
-		reconcilers := pluginComponentReconcilers(plugin, *pluginInfo, rm.logger, rm.apiReader)
-		for _, reconciler := range reconcilers {
-			err := reconciler.Reconcile(ctx, rm.k8sClient, rm.scheme)
-			// handle creation / updation errors that can happen due to a stale cache by
-			// retrying after some time.
-			if apierrors.IsAlreadyExists(err) || apierrors.IsConflict(err) {
-				logger.V(8).Info("skipping reconcile error", "err", err)
-				return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
-			}
-			if err != nil {
-				return rm.updateStatus(ctx, req, plugin, err), err
-			}
-		}
-		if pluginInfo.AreMonitoringFeatsDisabled {
-			// prevents double rendering of monitoring console-tabs
-			if err := rm.deregisterPluginFromConsole(ctx, pluginTypeToConsoleName[plugin.Spec.Type]); err != nil {
-				return rm.updateStatus(ctx, req, plugin, err), err
-			}
+		applyErr = rm.applyComponents(ctx, pluginComponentReconcilers(plugin, *pluginInfo, rm.logger, rm.apiReader))
+	}
+	if apierrors.IsAlreadyExists(applyErr) || apierrors.IsConflict(applyErr) {
+		return ctrl.Result{RequeueAfter: 2 * time.Second}, nil
+	}
+	if applyErr != nil {
+		return rm.updateStatus(ctx, req, plugin, applyErr), applyErr
+	}
+	if pluginInfo != nil && pluginInfo.AreMonitoringFeatsDisabled {
+		if err := rm.deregisterPluginFromConsole(ctx, pluginTypeToConsoleName[plugin.Spec.Type]); err != nil {
+			return rm.updateStatus(ctx, req, plugin, err), err
 		}
 	}
 
 	if pluginInfoErr != nil {
-		// If features are disabled allow pluginComponentReconcilers to remove uiplugin-related components before status update
+		// Disabled Monitoring still needs backend cleanup before reporting its legacy error.
 		return rm.updateStatus(ctx, req, plugin, pluginInfoErr), pluginInfoErr
 	}
 
@@ -351,7 +357,7 @@ func (rm resourceManager) registerPluginWithConsole(ctx context.Context, pluginI
 		return nil
 	}
 
-	patch := client.MergeFrom(cluster.DeepCopy())
+	patch := client.MergeFromWithOptions(cluster.DeepCopy(), client.MergeFromWithOptimisticLock{})
 	cluster.Spec.Plugins = append(cluster.Spec.Plugins, pluginInfo.ConsoleName)
 	return rm.k8sClient.Patch(ctx, cluster, patch)
 }
@@ -366,7 +372,7 @@ func (rm resourceManager) deregisterPluginFromConsole(ctx context.Context, plugi
 		return nil
 	}
 
-	patch := client.MergeFrom(cluster.DeepCopy())
+	patch := client.MergeFromWithOptions(cluster.DeepCopy(), client.MergeFromWithOptimisticLock{})
 	cluster.Spec.Plugins = slices.DeleteFunc(cluster.Spec.Plugins, func(currentPluginName string) bool {
 		return currentPluginName == pluginConsoleName
 	})
@@ -377,7 +383,7 @@ func (rm resourceManager) removeLegacyFinalizer(ctx context.Context, plugin *uiv
 	if !controllerutil.ContainsFinalizer(plugin, finalizerName) {
 		return nil
 	}
-	patch := client.MergeFrom(plugin.DeepCopy())
+	patch := client.MergeFromWithOptions(plugin.DeepCopy(), client.MergeFromWithOptimisticLock{})
 	controllerutil.RemoveFinalizer(plugin, finalizerName)
 	if err := rm.k8sClient.Patch(ctx, plugin, patch); err != nil {
 		if apierrors.IsNotFound(err) {
@@ -388,18 +394,23 @@ func (rm resourceManager) removeLegacyFinalizer(ctx context.Context, plugin *uiv
 	return nil
 }
 
-func (rm resourceManager) getUIPlugin(ctx context.Context, req ctrl.Request) (*uiv1alpha1.UIPlugin, error) {
-	logger := rm.logger.WithValues("plugin", req.NamespacedName)
+// Admission fixes each CR name, even when the delete event arrives after GC.
+// Monitoring's registration belongs to the shared frontend, not the deleted CR.
+var perTypeFrontendSignals = map[string]uiv1alpha1.UIPluginType{
+	uiv1alpha1.LoggingPluginName:              uiv1alpha1.TypeLogging,
+	uiv1alpha1.DistributedTracingPluginName:   uiv1alpha1.TypeDistributedTracing,
+	uiv1alpha1.TroubleshootingPanelPluginName: uiv1alpha1.TypeTroubleshootingPanel,
+}
 
-	plugin := uiv1alpha1.UIPlugin{}
-
-	if err := rm.k8sClient.Get(ctx, req.NamespacedName, &plugin); err != nil {
-		if apierrors.IsNotFound(err) {
-			logger.V(3).Info("stack could not be found; may be marked for deletion")
-			return nil, nil
-		}
-		return nil, err
+func (rm resourceManager) retireWithdrawnRegistration(ctx context.Context, name string, uid types.UID) error {
+	signal, ok := perTypeFrontendSignals[name]
+	if !ok {
+		return nil
 	}
-
-	return &plugin, nil
+	entry, err := lookupImageAndFeatures(signal, rm.clusterVersion)
+	if err != nil || !entry.SharedDeployment {
+		return nil
+	}
+	_, err = rm.retireLegacyRegistration(ctx, ConsoleNameForType(signal), name, uid)
+	return err
 }

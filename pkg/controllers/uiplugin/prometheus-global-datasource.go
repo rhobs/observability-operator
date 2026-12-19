@@ -9,8 +9,8 @@ import (
 	"k8s.io/utils/ptr"
 )
 
-func newPrometheusGlobalDatasource() *persesv1alpha2.PersesDatasource {
-	return &persesv1alpha2.PersesDatasource{
+func newPrometheusGlobalDatasource() *persesv1alpha2.PersesGlobalDatasource {
+	return &persesv1alpha2.PersesGlobalDatasource{
 		TypeMeta: metav1.TypeMeta{
 			APIVersion: persesv1alpha2.GroupVersion.String(),
 			Kind:       "PersesGlobalDatasource",

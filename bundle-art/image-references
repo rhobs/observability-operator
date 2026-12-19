@@ -52,7 +52,7 @@ spec:
   - name: monitoring-console-plugin-rhel9
     from:
       kind: DockerImage
-      name: quay.io/openshift-observability-ui/monitoring-console-plugin:v1.1.0
+      name: quay.io/rh-ee-dchromik/monitoring-console-plugin:OU-1598-single-monitoring-plugin@sha256:2a268ffb521c82e216d536589417c2574e23e7d8ace5c98d35c1e341d21af26b
   - name: korrel8r-rhel9
     from:
       kind: DockerImage

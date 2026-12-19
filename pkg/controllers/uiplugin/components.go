@@ -65,122 +65,28 @@ func IsVersionAheadOrEqual(currentVersion, version string) bool {
 }
 
 func pluginComponentReconcilers(plugin *uiv1alpha1.UIPlugin, pluginInfo UIPluginInfo, logger logr.Logger, apiReader client.Reader) []reconciler.Reconciler {
-	namespace := pluginInfo.ResourceNamespace
+	if pluginInfo.AreMonitoringFeatsDisabled {
+		return pluginBackendReconcilers(plugin, pluginInfo, logger, apiReader)
+	}
+	components := pluginFrontendReconcilers(plugin, pluginInfo, apiReader)
+	return append(components, pluginBackendReconcilers(plugin, pluginInfo, logger, apiReader)...)
+}
 
-	korrel8rEnabled := plugin.Spec.Type == uiv1alpha1.TypeTroubleshootingPanel && pluginInfo.Korrel8rImage != ""
-
-	monitoringConfig := plugin.Spec.Monitoring
-	healthAnalyzerEnabled := plugin.Spec.Type == uiv1alpha1.TypeMonitoring &&
-		monitoringConfig != nil &&
-		monitoringConfig.ClusterHealthAnalyzer != nil &&
-		monitoringConfig.ClusterHealthAnalyzer.Enabled &&
-		pluginInfo.HealthAnalyzerImage != ""
-	incidentsEnabled := plugin.Spec.Type == uiv1alpha1.TypeMonitoring &&
-		monitoringConfig != nil &&
-		monitoringConfig.Incidents != nil &&
-		monitoringConfig.Incidents.Enabled &&
-		pluginInfo.HealthAnalyzerImage != ""
-	deployHealthAnalyzer := incidentsEnabled || healthAnalyzerEnabled
-	persesEnabled := plugin.Spec.Type == uiv1alpha1.TypeMonitoring &&
-		monitoringConfig != nil &&
-		monitoringConfig.Perses != nil &&
-		monitoringConfig.Perses.Enabled
-
+func pluginFrontendReconcilers(plugin *uiv1alpha1.UIPlugin, info UIPluginInfo, apiReader client.Reader) []reconciler.Reconciler {
 	components := []reconciler.Reconciler{
-		reconciler.NewUpdater(newServiceAccount(pluginInfo.Name, namespace), plugin),
+		reconciler.NewUpdater(newServiceAccount(info.Name, info.ResourceNamespace), plugin),
+		// Keep the guarded policy updater ahead of the workload it selects.
+		reconciler.NewNetworkPolicyUpdater(newPluginBackendNetworkPolicy(info.Name, plugin.Spec.Type, info.ResourceNamespace), plugin, apiReader),
+		reconciler.NewUpdater(newDeployment(info, info.ResourceNamespace, plugin.Spec.Deployment), plugin),
+		reconciler.NewUpdater(newService(info, info.ResourceNamespace), plugin),
+		reconciler.NewUpdater(newConsolePlugin(info, info.ResourceNamespace), plugin),
 	}
-	// Reconcile policies before their selected workloads. This is only client side best effort ordering.
-	// We do not wait on policies status updates. The default deny policy in OpenShift catches workload before policy orderings.
-	components = append(components, pluginNetworkPolicyReconcilers(plugin, pluginInfo, namespace, apiReader, korrel8rEnabled, deployHealthAnalyzer, persesEnabled)...)
-	components = append(components,
-		reconciler.NewUpdater(newDeployment(pluginInfo, namespace, plugin.Spec.Deployment), plugin),
-		reconciler.NewUpdater(newService(pluginInfo, namespace), plugin),
-	)
-
-	components = append(components, reconciler.NewUpdater(newConsolePlugin(pluginInfo, namespace), plugin))
-
-	if pluginInfo.Role != nil {
-		components = append(components, reconciler.NewUpdater(newRole(pluginInfo), plugin))
+	if info.ConfigMap != nil {
+		components = append(components, reconciler.NewUpdater(info.ConfigMap, plugin))
 	}
-
-	if pluginInfo.RoleBinding != nil {
-		components = append(components, reconciler.NewUpdater(newRoleBinding(pluginInfo), plugin))
+	for _, object := range contributorRBACObjects(sharedSignal{Plugin: plugin, Info: &info}) {
+		components = append(components, reconciler.NewUpdater(object, plugin))
 	}
-
-	if pluginInfo.ConfigMap != nil {
-		components = append(components, reconciler.NewUpdater(pluginInfo.ConfigMap, plugin))
-	}
-
-	for _, role := range pluginInfo.ClusterRoles {
-		if role != nil {
-			components = append(components, reconciler.NewUpdater(role, plugin))
-		}
-	}
-
-	for _, roleBinding := range pluginInfo.ClusterRoleBindings {
-		if roleBinding != nil {
-			components = append(components, reconciler.NewUpdater(roleBinding, plugin))
-		}
-	}
-
-	if korrel8rEnabled {
-		components = append(components, reconciler.NewUpdater(newKorrel8rService(korrel8rName, namespace), plugin))
-		korrel8rCm, err := newKorrel8rConfigMap(korrel8rName, namespace, pluginInfo)
-		if err == nil && korrel8rCm != nil {
-			components = append(components, reconciler.NewUpdater(korrel8rCm, plugin))
-			components = append(components, reconciler.NewUpdater(newKorrel8rDeployment(korrel8rName, namespace, pluginInfo), plugin))
-		}
-	}
-
-	// Only add monitoring-specific components for monitoring plugins to prevent conflicts
-	// with other plugin types that shouldn't manage these resources
-	if plugin.Spec.Type == uiv1alpha1.TypeMonitoring {
-		serviceAccountName := plugin.Name + serviceAccountSuffix
-
-		components = append(components,
-			reconciler.NewOptionalUpdater(componentsHealthClusterRole("components-health-view"), plugin, deployHealthAnalyzer),
-			reconciler.NewOptionalUpdater(newClusterRoleBinding(namespace, serviceAccountName, "components-health-view", plugin.Name+"-"+"components-health-view"), plugin, deployHealthAnalyzer),
-			reconciler.NewOptionalUpdater(newComponentHealthConfig(namespace), plugin, deployHealthAnalyzer),
-		)
-
-		components = append(components,
-			reconciler.NewOptionalUpdater(newClusterRoleBinding(namespace, serviceAccountName, "cluster-monitoring-view", plugin.Name+"cluster-monitoring-view"), plugin, deployHealthAnalyzer),
-			reconciler.NewOptionalUpdater(newClusterRoleBinding(namespace, serviceAccountName, "system:auth-delegator", serviceAccountName+"-system-auth-delegator"), plugin, deployHealthAnalyzer),
-			reconciler.NewOptionalUpdater(newAlertManagerViewRoleBinding(serviceAccountName, namespace), plugin, deployHealthAnalyzer),
-			reconciler.NewOptionalUpdater(newHealthAnalyzerPrometheusRole(namespace), plugin, deployHealthAnalyzer),
-			reconciler.NewOptionalUpdater(newHealthAnalyzerPrometheusRoleBinding(namespace), plugin, deployHealthAnalyzer),
-			reconciler.NewOptionalUpdater(newHealthAnalyzerService(namespace), plugin, deployHealthAnalyzer),
-			reconciler.NewOptionalUpdater(newHealthAnalyzerDeployment(namespace, serviceAccountName, pluginInfo),
-				plugin, deployHealthAnalyzer),
-			reconciler.NewOptionalUpdater(newHealthAnalyzerServiceMonitor(namespace), plugin, deployHealthAnalyzer),
-		)
-
-		persesServiceAccountName := "perses" + serviceAccountSuffix
-		components = append(components,
-			reconciler.NewOptionalUpdater(newServiceAccount("perses", namespace), plugin, persesEnabled),
-			reconciler.NewOptionalUpdater(newClusterRoleBinding(namespace, persesServiceAccountName, "system:auth-delegator", persesServiceAccountName+"-system-auth-delegator"), plugin, persesEnabled),
-			reconciler.NewOptionalUpdater(newPersesClusterRole(), plugin, persesEnabled),
-			reconciler.NewOptionalUpdater(newClusterRoleBinding(namespace, persesServiceAccountName, "perses-cr", persesServiceAccountName+"-perses-cr"), plugin, persesEnabled),
-			reconciler.NewOptionalUpdater(newPerses(namespace, pluginInfo.PersesImage), plugin, persesEnabled),
-			reconciler.NewOptionalUpdater(newPrometheusGlobalDatasource(), plugin, persesEnabled),
-			reconciler.NewOptionalUpdater(newAcceleratorsDatasource(namespace), plugin, persesEnabled),
-		)
-
-		acceleratorsDashboard, err := newAcceleratorsDashboard(namespace)
-		if err != nil {
-			logger.Error(err, "Cannot build Accelerators dashboard")
-		} else {
-			components = append(components, reconciler.NewOptionalUpdater(acceleratorsDashboard, plugin, persesEnabled))
-		}
-
-		apmDashboard, err := newAPMDashboard(namespace)
-		if err != nil {
-			logger.Error(err, "Cannot build APM dashboard")
-		} else {
-			components = append(components, reconciler.NewOptionalUpdater(apmDashboard, plugin, persesEnabled))
-		}
-	}
-
 	return components
 }
 
@@ -220,14 +126,6 @@ func newServiceAccount(name string, namespace string) *corev1.ServiceAccount {
 			Namespace: namespace,
 		},
 	}
-}
-
-func newRole(info UIPluginInfo) *rbacv1.Role {
-	return info.Role
-}
-
-func newRoleBinding(info UIPluginInfo) *rbacv1.RoleBinding {
-	return info.RoleBinding
 }
 
 func newConsolePlugin(info UIPluginInfo, namespace string) *osv1.ConsolePlugin {
@@ -307,7 +205,8 @@ func newDeployment(info UIPluginInfo, namespace string, config *uiv1alpha1.Deplo
 			VolumeSource: corev1.VolumeSource{
 				ConfigMap: &corev1.ConfigMapVolumeSource{
 					LocalObjectReference: corev1.LocalObjectReference{
-						Name: info.Name,
+						// The shared monitoring ConfigMap is not named after its Deployment.
+						Name: info.ConfigMap.Name,
 					},
 				},
 			},
