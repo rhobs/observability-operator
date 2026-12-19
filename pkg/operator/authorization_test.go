@@ -11,6 +11,7 @@ import (
 	authenticationv1 "k8s.io/api/authentication/v1"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 )
@@ -34,6 +35,7 @@ func TestCRWriteAuthorization(t *testing.T) {
 		Resource:  metav1.GroupVersionResource{Group: "monitoring.rhobs", Version: "v1alpha1", Resource: "monitoringstacks"},
 		Namespace: "workloads",
 		Name:      "main",
+		Object:    runtime.RawExtension{Raw: []byte(`{"spec":{}}`)},
 		UserInfo: authenticationv1.UserInfo{
 			Username: "alice",
 			UID:      "123",
@@ -42,7 +44,8 @@ func TestCRWriteAuthorization(t *testing.T) {
 		},
 	}}
 	c := &reviewClient{}
-	handler := crWriteAuthorizer{client: c}
+	handler, err := newCRWriteAuthorizer(c)
+	assert.NilError(t, err)
 	resp := handler.Handle(t.Context(), req)
 	assert.Assert(t, !resp.Allowed)
 	assert.Equal(t, resp.Result.Code, int32(http.StatusForbidden))
@@ -60,6 +63,7 @@ func TestCRWriteAuthorization(t *testing.T) {
 	})
 
 	req.Operation = admissionv1.Update
+	req.OldObject = req.Object
 	c.status.Allowed = true
 	resp = handler.Handle(t.Context(), req)
 	assert.Assert(t, resp.Allowed)
@@ -101,10 +105,30 @@ func TestCRWriteAuthorizationFailsClosed(t *testing.T) {
 		{"unavailable", authorizationv1.SubjectAccessReviewStatus{}, errors.New("timeout"), http.StatusInternalServerError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			handler := crWriteAuthorizer{client: &reviewClient{status: tc.status, err: tc.err}}
+			handler, err := newCRWriteAuthorizer(&reviewClient{status: tc.status, err: tc.err})
+			assert.NilError(t, err)
 			resp := handler.Handle(t.Context(), req)
 			assert.Assert(t, !resp.Allowed)
 			assert.Equal(t, resp.Result.Code, tc.code)
 		})
 	}
+}
+
+func TestWriteScopeRequiresBothObjectsOnUpdate(t *testing.T) {
+	c := &reviewClient{status: authorizationv1.SubjectAccessReviewStatus{Allowed: true}}
+	handler, err := newCRWriteAuthorizer(c)
+	assert.NilError(t, err)
+	req := admission.Request{AdmissionRequest: admissionv1.AdmissionRequest{
+		Operation: admissionv1.Update, Namespace: "workloads", Name: "main",
+		Resource: metav1.GroupVersionResource{Group: "monitoring.rhobs", Resource: "monitoringstacks"},
+		UserInfo: authenticationv1.UserInfo{Username: "alice"},
+		Object:   runtime.RawExtension{Raw: []byte(`{"spec":{}}`)},
+	}}
+	for _, raw := range []string{"", "null", "{"} {
+		req.OldObject.Raw = []byte(raw)
+		assert.Assert(t, !handler.Handle(t.Context(), req).Allowed)
+	}
+	req.OldObject = req.Object
+	req.Object.Raw = nil
+	assert.Assert(t, !handler.Handle(t.Context(), req).Allowed)
 }

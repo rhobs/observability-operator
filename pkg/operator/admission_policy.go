@@ -63,8 +63,8 @@ func (r *crAdmission) usePolicy(ctx context.Context) (bool, error) {
 	return false, fmt.Errorf("OpenShift update history has no completed release")
 }
 
-func (r *crAdmission) applyPolicy(ctx context.Context, owner metav1.OwnerReference) error {
-	constraints := &admissionv1.MatchResources{}
+func newAuthorizationPolicy(owner metav1.OwnerReference) *admissionv1.ValidatingAdmissionPolicy {
+	constraints := &admissionv1.MatchResources{MatchPolicy: ptr.To(admissionv1.Exact)}
 	for _, rule := range protectedResources() {
 		constraints.ResourceRules = append(constraints.ResourceRules, admissionv1.NamedRuleWithOperations{RuleWithOperations: rule})
 	}
@@ -79,21 +79,56 @@ func (r *crAdmission) applyPolicy(ctx context.Context, owner metav1.OwnerReferen
 			Variables: []admissionv1.Variable{
 				{Name: "verb", Expression: `request.operation.lowerAscii()`},
 				{
-					Name: "decision",
+					// Collection deletes have no request name and require
+					// namespace-wide delete permission, including any scopes.
+					Name: "target",
 					Expression: `authorizer.group('` + crAuthorizationGroup + `')
 						.resource(request.resource.resource).namespace(request.namespace)
-						.name(request.operation == 'CREATE' || !has(request.name) ? '' : request.name).check(variables.verb)`,
+						.name(request.operation == 'CREATE' || !has(request.name) ? '' : request.name)`,
 				},
 			},
-			Validations: []admissionv1.Validation{{
-				Expression: `!variables.decision.errored() && variables.decision.allowed()`,
-				Reason:     ptr.To(metav1.StatusReasonForbidden),
-				Message:    "COO requires additional write permission",
-				MessageExpression: `'COO requires ' + variables.verb + ' permission on ' + request.resource.resource +
-					'.` + crAuthorizationGroup + ` in namespace "' + request.namespace + '"'`,
-			}},
 		},
 	}
+	// CEL variables are lazy: local writes need only the base authorization.
+	require := func(subresource, condition string) {
+		name := "decision" + subresource
+		policy.Spec.Variables = append(policy.Spec.Variables, admissionv1.Variable{
+			Name:       name,
+			Expression: `variables.target.subresource('` + subresource + `').check(variables.verb)`,
+		})
+		expression := fmt.Sprintf("!variables.%[1]s.errored() && variables.%[1]s.allowed()", name)
+		if condition != "" {
+			// Use a conditional so a predicate error cannot be masked by an
+			// affirmative authorization decision.
+			expression = "(" + condition + ") ? (" + expression + ") : true"
+		}
+		message := `'COO requires ' + variables.verb + ' permission on ' + request.resource.resource +
+			'` + permissionSuffix(subresource) + ` in namespace "' + request.namespace + '"'`
+		if hints := permissionHints[subresource]; hints != nil {
+			message += fmt.Sprintf(` + (variables.verb == 'create' ? %q : variables.verb == 'update' ? %q : %q)`,
+				hints["create"], hints["update"], hints["delete"])
+		}
+		policy.Spec.Validations = append(policy.Spec.Validations, admissionv1.Validation{
+			Expression:        expression,
+			Reason:            ptr.To(metav1.StatusReasonForbidden),
+			Message:           "COO requires additional write permission",
+			MessageExpression: message,
+		})
+	}
+	require("", "")
+	policy.Spec.Validations = append(policy.Spec.Validations, admissionv1.Validation{
+		Expression: `(request.operation == 'CREATE' || oldObject != null) && (request.operation == 'DELETE' || object != null)`,
+		Reason:     ptr.To(metav1.StatusReasonForbidden),
+		Message:    "COO requires the objects needed to determine write scope.",
+	})
+	for _, scope := range additionalWriteScopes {
+		require(scope.subresource, scope.condition)
+	}
+	return policy
+}
+
+func (r *crAdmission) applyPolicy(ctx context.Context, owner metav1.OwnerReference) error {
+	policy := newAuthorizationPolicy(owner)
 	binding := &admissionv1.ValidatingAdmissionPolicyBinding{
 		TypeMeta: metav1.TypeMeta{APIVersion: admissionv1.SchemeGroupVersion.String(), Kind: "ValidatingAdmissionPolicyBinding"},
 		ObjectMeta: metav1.ObjectMeta{

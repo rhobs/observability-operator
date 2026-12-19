@@ -15,9 +15,11 @@ images:
   newName: observability-operator
   newTag: 1.5.7
 
-# Controllers update finalizers on the main resources. COO also creates
+# Controllers patch finalizers even on cross-namespace resources.
+# COO also updates Thanos ServiceMonitors with user-added namespace selectors.
+# Status subresource writes need no additional grant. COO also creates
 # children and deletes optional Alertmanager and Perses resources.
-# Status subresource writes need no additional grant.
+# The policy probe relies on COO lacking virtual monitoringstacks create.
 # Server-side apply uses a named PATCH (including the create check).
 # Changing the owner reference on upgrades also requires delete permission.
 patches:
@@ -43,19 +45,19 @@ patches:
       path: /rules/-
       value:
         apiGroups: [authorization.observability.openshift.io]
-        resources: [monitoringstacks, observabilityinstallers]
+        resources: [monitoringstacks, monitoringstacks/crossnamespace, monitoringstacks/clusterrolebindings, observabilityinstallers, servicemonitors/crossnamespace]
         verbs: [update]
     - op: add
       path: /rules/-
       value:
         apiGroups: [authorization.observability.openshift.io]
-        resources: [alertmanagers, prometheuses, servicemonitors, perses, persesdashboards, persesdatasources]
+        resources: [alertmanagers, alertmanagers/crossnamespace, prometheuses, prometheuses/crossnamespace, servicemonitors, perses, persesdashboards, persesdatasources]
         verbs: [create, update]
     - op: add
       path: /rules/-
       value:
         apiGroups: [authorization.observability.openshift.io]
-        resources: [alertmanagers, perses, persesdashboards, persesdatasources]
+        resources: [alertmanagers, alertmanagers/crossnamespace, perses, persesdashboards, persesdatasources]
         verbs: [delete]
   target:
     kind: ClusterRole
@@ -75,7 +77,7 @@ patches:
       path: /rules/-
       value:
         apiGroups: [authorization.observability.openshift.io]
-        resources: [alertmanagers, prometheuses, prometheusagents, thanosrulers]
+        resources: [alertmanagers, alertmanagers/crossnamespace, prometheuses, prometheuses/crossnamespace, prometheusagents, prometheusagents/crossnamespace, thanosrulers, thanosrulers/crossnamespace]
         verbs: [update]
   target:
     kind: ClusterRole

@@ -72,10 +72,12 @@ func (r *crAdmission) setup(mgr ctrl.Manager) error {
 			Complete(r)
 	}
 
+	authorizer, err := newCRWriteAuthorizer(mgr.GetClient())
+	if err != nil {
+		return fmt.Errorf("compile write authorization: %w", err)
+	}
 	server := mgr.GetWebhookServer()
-	server.Register(authorizationWebhookPath, &admission.Webhook{
-		Handler: &crWriteAuthorizer{client: mgr.GetClient()},
-	})
+	server.Register(authorizationWebhookPath, &admission.Webhook{Handler: authorizer})
 	if err := mgr.AddReadyzCheck("authorization-webhook", server.StartedChecker()); err != nil {
 		return err
 	}
@@ -232,6 +234,7 @@ func newWebhookConfiguration(namespace string, owner metav1.OwnerReference) *adm
 				Namespace: namespace, Name: webhookServiceName, Path: ptr.To(authorizationWebhookPath), Port: ptr.To[int32](443),
 			}},
 			FailurePolicy: ptr.To(admissionv1.Fail), SideEffects: ptr.To(admissionv1.SideEffectClassNone),
+			MatchPolicy:    ptr.To(admissionv1.Exact),
 			TimeoutSeconds: ptr.To[int32](5),
 			Rules:          protectedResources(),
 		}},
