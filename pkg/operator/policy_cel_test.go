@@ -128,9 +128,13 @@ func TestWriteScopes(t *testing.T) {
 		selected = `{"spec":{"namespaceSelector":{},"createClusterRoleBindings":"NoClusterRoleBindings"}}`
 		global   = `{"metadata":{"name":"other","namespace":"other"},"spec":{"namespaceSelector":{"matchLabels":{"team":"ops"}}}}`
 		anyNS    = `{"spec":{"namespaceSelector":{"any":true}}}`
+		file     = `{"spec":{"endpoints":[{"port":"ok"},{"port":"other","bearerTokenFile":"/file"}]}}`
+		shared   = `{"spec":{"namespaceSelector":{"any":true},"endpoints":[{"bearerTokenFile":"/file"}]}}`
 	)
 	cross := []string{"crossnamespace"}
 	automatic := []string{"crossnamespace", "clusterrolebindings"}
+	token := []string{"bearertokenfile"}
+	both := []string{"crossnamespace", "bearertokenfile"}
 	hints := map[string]string{
 		"create/crossnamespace":      "Omit namespace selectors",
 		"update/crossnamespace":      "even when removing a namespace selector",
@@ -138,6 +142,8 @@ func TestWriteScopes(t *testing.T) {
 		"create/clusterrolebindings": "defaults to CreateClusterRoleBindings. Set NoClusterRoleBindings",
 		"update/clusterrolebindings": "even switching to NoClusterRoleBindings requires this grant",
 		"delete/clusterrolebindings": "stored stack uses automatic cluster-wide bindings",
+		"create/bearertokenfile":     "a Role in the ServiceMonitor's namespace",
+		"update/bearertokenfile":     "replace them with authorization.credentials",
 	}
 	check := func(t *testing.T, req admissionv1.AdmissionRequest, scopes []string) {
 		t.Helper()
@@ -190,6 +196,20 @@ func TestWriteScopes(t *testing.T) {
 		{"monitor local", "servicemonitors", "", `{"spec":{"namespaceSelector":{"any":false,"matchNames":["workloads"]}}}`, nil},
 		{"monitor any", "servicemonitors", "", anyNS, cross},
 		{"monitor named", "servicemonitors", "", `{"spec":{"namespaceSelector":{"matchNames":["workloads","other"]}}}`, cross},
+		{"absent spec", "servicemonitors", "", `{}`, nil},
+		{"absent endpoints", "servicemonitors", "", local, nil},
+		{"null endpoints", "servicemonitors", "", `{"spec":{"endpoints":null}}`, nil},
+		{"empty endpoints", "servicemonitors", "", `{"spec":{"endpoints":[]}}`, nil},
+		{"empty files", "servicemonitors", "", `{"spec":{"endpoints":[{},{"bearerTokenFile":""},{"bearerTokenFile":null}]}}`, nil},
+		{"second endpoint", "servicemonitors", "", file, token},
+		{"whitespace", "servicemonitors", "", `{"spec":{"endpoints":[{"bearerTokenFile":" "}]}}`, token},
+		{"add file", "servicemonitors", local, file, token},
+		{"keep file", "servicemonitors", file, file, token},
+		{"remove file", "servicemonitors", file, `{"spec":{"endpoints":[{"port":"ok"}]}}`, nil},
+		{"switch to Secret", "servicemonitors", file, `{"spec":{"endpoints":[{"authorization":{"credentials":{"name":"reader","key":"token"}}}]}}`, nil},
+		{"cross-namespace file", "servicemonitors", "", shared, both},
+		{"remove selector and set file", "servicemonitors", anyNS, file, both},
+		{"other resource", "prometheuses", "", file, nil},
 		{"prometheus local", "prometheuses", "", `{"spec":{"serviceMonitorSelector":{},"ruleNamespaceSelector":null,"alerting":{"alertmanagers":[{},{"namespace":"workloads"}]}}}`, nil},
 		{"prometheus rules", "prometheuses", "", `{"spec":{"ruleNamespaceSelector":{}}}`, cross},
 		{"prometheus endpoints", "prometheuses", "", `{"spec":{"alerting":{"alertmanagers":[{"namespace":"workloads"},{"namespace":"other"}]}}}`, cross},
@@ -203,6 +223,7 @@ func TestWriteScopes(t *testing.T) {
 		{"delete selected", "monitoringstacks", selected, "", cross},
 		{"delete global", "monitoringstacks", global, "", automatic},
 		{"delete monitor", "servicemonitors", local, "", nil},
+		{"delete legacy monitor", "servicemonitors", shared, "", cross},
 		{"delete prometheus", "prometheuses", `{"spec":{"ruleNamespaceSelector":{}}}`, "", cross},
 		{"delete agent", "prometheusagents", local, "", nil},
 		{"delete alertmanager", "alertmanagers", `{"spec":{"alertmanagerConfigNamespaceSelector":{}}}`, "", cross},

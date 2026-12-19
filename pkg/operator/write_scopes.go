@@ -13,6 +13,10 @@ var permissionHints = map[string]map[string]string{
 		"update": ". With spec.namespaceSelector, automatic bindings are the default. If the stored stack uses them, even switching to NoClusterRoleBindings requires this grant.",
 		"delete": ". The stored stack uses automatic cluster-wide bindings. Request delete access for that scope.",
 	},
+	"bearertokenfile": {
+		"create": ". Use authorization.credentials instead of spec.endpoints[].bearerTokenFile. An administrator can grant this permission to trusted writers with a Role in the ServiceMonitor's namespace.",
+		"update": ". Even unchanged spec.endpoints[].bearerTokenFile entries require this grant. Remove all file references or replace them with authorization.credentials Secret references.",
+	},
 }
 
 // These predicates run both in the API server's ValidatingAdmissionPolicy and
@@ -57,5 +61,14 @@ var additionalWriteScopes = []struct {
 			[dyn(object), dyn(oldObject)].exists(o, o != null && has(o.spec) && o.spec != null &&
 				has(o.spec.namespaceSelector) && o.spec.namespaceSelector != null &&
 				(!has(o.spec.createClusterRoleBindings) || o.spec.createClusterRoleBindings != 'NoClusterRoleBindings'))`,
+	},
+	{
+		// Only the proposed endpoints need this grant. An authorized writer
+		// can remove all file references, and DELETE has no proposed object.
+		subresource: "bearertokenfile",
+		condition: `request.resource.group == 'monitoring.rhobs' && request.resource.resource == 'servicemonitors' &&
+			object != null && has(dyn(object).spec) && dyn(object).spec != null &&
+			has(dyn(object).spec.endpoints) && dyn(object).spec.endpoints != null &&
+			dyn(object).spec.endpoints.exists(e, has(e.bearerTokenFile) && e.bearerTokenFile != null && e.bearerTokenFile != '')`,
 	},
 }
