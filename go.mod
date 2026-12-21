@@ -6,9 +6,11 @@ require (
 	github.com/go-logr/logr v1.4.4
 	github.com/goccy/go-yaml v1.19.2
 	github.com/google/go-cmp v0.7.0
+	github.com/grafana/loki/operator/api/loki v0.0.0-20260904122201-70263306afd8
 	github.com/grafana/tempo-operator v0.23.1
 	github.com/open-telemetry/opentelemetry-operator/apis v0.162.0
 	github.com/openshift/api v0.0.0-20261002115817-f8795cdde518
+	github.com/openshift/cluster-logging-operator/api/observability v0.0.0-20261030183231-cdf7005b6900
 	github.com/openshift/controller-runtime-common v0.0.0-20261026124434-bdfc411d93cd
 	github.com/openshift/library-go v0.0.0-20261001144932-192662696fc7
 	github.com/operator-framework/api v0.46.0

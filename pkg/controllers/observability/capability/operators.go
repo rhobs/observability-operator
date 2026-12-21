@@ -5,6 +5,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+// Subscription returns the OLM subscription for an operator. The channel is
+// left empty so OLM uses the package's default channel from the catalog.
+// COO creates the subscription but never updates it, so the channel resolved
+// at creation does not change when the catalog changes its default.
 func Subscription(config OperatorConfig) *olmv1alpha1.Subscription {
 	return &olmv1alpha1.Subscription{
 		TypeMeta: metav1.TypeMeta{
@@ -19,8 +23,6 @@ func Subscription(config OperatorConfig) *olmv1alpha1.Subscription {
 			CatalogSource:          "redhat-operators",
 			CatalogSourceNamespace: "openshift-marketplace",
 			Package:                config.PackageName,
-			Channel:                config.Channel,
-			StartingCSV:            config.StartingCSV,
 			InstallPlanApproval:    olmv1alpha1.ApprovalAutomatic,
 		},
 	}
@@ -30,8 +32,6 @@ func Subscription(config OperatorConfig) *olmv1alpha1.Subscription {
 type OperatorConfig struct {
 	Namespace   string
 	PackageName string
-	StartingCSV string
-	Channel     string
 	// EquivalentPackages are other packages providing the same operator, for
 	// example the community build. A subscription to any of them means the
 	// operator is already installed and COO must not install its own.
