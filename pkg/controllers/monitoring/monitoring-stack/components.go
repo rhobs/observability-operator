@@ -1,6 +1,7 @@
 package monitoringstack
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"path/filepath"
 	"reflect"
@@ -26,22 +27,59 @@ const (
 	AlertmanagerUserFSGroupID            = int64(65535)
 
 	prometheusSecretsMountPoint = "/etc/prometheus/secrets"
+
+	prometheusComponent   = "prometheus"
+	alertmanagerComponent = "alertmanager"
 )
 
 var (
 	rbacVerbs = []string{"get", "list", "watch"}
 )
 
+// ClusterScopedRBACName returns a unique cluster-scoped RBAC object name for a
+// namespaced MonitoringStack. Namespace is included so two stacks with the same
+// metadata.name in different namespaces do not share ClusterRoles/CRBs.
+// Names longer than 63 characters are truncated with a hash suffix, matching
+// the NetworkPolicy label-value pattern.
+func ClusterScopedRBACName(namespace, name, component string) string {
+	return truncateName(fmt.Sprintf("%s-%s-%s", namespace, name, component))
+}
+
+func legacyClusterScopedRBACName(name, component string) string {
+	return name + "-" + component
+}
+
+func serviceAccountName(name, component string) string {
+	return name + "-" + component
+}
+
+// truncateName ensures the name fits within 63 characters. When truncated, a
+// short hash of the original name is appended for uniqueness.
+func truncateName(name string) string {
+	const maxLength = 63
+	if len(name) <= maxLength {
+		return name
+	}
+
+	hash := sha256.Sum256([]byte(name))
+	return fmt.Sprintf("%s-%x", name[:maxLength-9], hash[:4])
+}
+
 func stackComponentCleanup(ms *stack.MonitoringStack) []reconciler.Reconciler {
-	prometheusName := ms.Name + "-prometheus"
-	alertmanagerName := ms.Name + "-alertmanager"
+	prometheusSA := serviceAccountName(ms.Name, prometheusComponent)
+	alertmanagerSA := serviceAccountName(ms.Name, alertmanagerComponent)
+	prometheusCluster := ClusterScopedRBACName(ms.Namespace, ms.Name, prometheusComponent)
+	alertmanagerCluster := ClusterScopedRBACName(ms.Namespace, ms.Name, alertmanagerComponent)
+
 	return []reconciler.Reconciler{
-		reconciler.NewDeleter(newPrometheusClusterRole(prometheusName, rbacVerbs)),
-		reconciler.NewDeleter(newClusterRoleBinding(ms, prometheusName)),
-		reconciler.NewDeleter(newRoleBindingForClusterRole(ms, prometheusName)),
-		reconciler.NewDeleter(newAlertManagerClusterRole(alertmanagerName, rbacVerbs)),
-		reconciler.NewDeleter(newClusterRoleBinding(ms, alertmanagerName)),
-		reconciler.NewDeleter(newRoleBindingForClusterRole(ms, alertmanagerName)),
+		reconciler.NewDeleter(newPrometheusClusterRole(prometheusCluster, rbacVerbs)),
+		reconciler.NewDeleter(newClusterRoleBinding(ms, prometheusSA, prometheusCluster)),
+		reconciler.NewDeleter(newRoleBindingForClusterRole(ms, prometheusSA, prometheusCluster)),
+		reconciler.NewDeleter(newAlertManagerClusterRole(alertmanagerCluster, rbacVerbs)),
+		reconciler.NewDeleter(newClusterRoleBinding(ms, alertmanagerSA, alertmanagerCluster)),
+		reconciler.NewDeleter(newRoleBindingForClusterRole(ms, alertmanagerSA, alertmanagerCluster)),
+		// Remove pre-COO-2520 shared names only when no other stack still needs them.
+		newLegacyClusterRBACCleanup(ms),
 	}
 }
 
@@ -52,8 +90,10 @@ func stackComponentReconcilers(
 	alertmanager AlertmanagerConfiguration,
 	apiReader client.Reader,
 ) []reconciler.Reconciler {
-	prometheusName := ms.Name + "-prometheus"
-	alertmanagerName := ms.Name + "-alertmanager"
+	prometheusSA := serviceAccountName(ms.Name, prometheusComponent)
+	alertmanagerSA := serviceAccountName(ms.Name, alertmanagerComponent)
+	prometheusCluster := ClusterScopedRBACName(ms.Namespace, ms.Name, prometheusComponent)
+	alertmanagerCluster := ClusterScopedRBACName(ms.Namespace, ms.Name, alertmanagerComponent)
 	additionalScrapeConfigsSecretName := ms.Name + "-self-scrape"
 	hasNsSelector := ms.Spec.NamespaceSelector != nil
 	createCRB := hasNsSelector && ms.Spec.CreateClusterRoleBindings == stack.CreateClusterRoleBindings
@@ -61,18 +101,21 @@ func stackComponentReconcilers(
 
 	return []reconciler.Reconciler{
 		// Create RBAC
-		reconciler.NewUpdater(newServiceAccount(prometheusName, ms.Namespace), ms),
-		reconciler.NewOptionalUpdater(newServiceAccount(alertmanagerName, ms.Namespace), ms, deployAlertmanager),
+		reconciler.NewUpdater(newServiceAccount(prometheusSA, ms.Namespace), ms),
+		reconciler.NewOptionalUpdater(newServiceAccount(alertmanagerSA, ms.Namespace), ms, deployAlertmanager),
 
-		reconciler.NewUpdater(newPrometheusClusterRole(prometheusName, rbacVerbs), ms),
+		reconciler.NewUpdater(newPrometheusClusterRole(prometheusCluster, rbacVerbs), ms),
 		// create clusterrolebinding if nsSelector's present otherwise a rolebinding
-		reconciler.NewOptionalUpdater(newClusterRoleBinding(ms, prometheusName), ms, createCRB),
-		reconciler.NewOptionalUpdater(newRoleBindingForClusterRole(ms, prometheusName), ms, !createCRB),
+		reconciler.NewOptionalUpdater(newClusterRoleBinding(ms, prometheusSA, prometheusCluster), ms, createCRB),
+		reconciler.NewOptionalUpdater(newRoleBindingForClusterRole(ms, prometheusSA, prometheusCluster), ms, !createCRB),
 
-		reconciler.NewOptionalUpdater(newAlertManagerClusterRole(alertmanagerName, rbacVerbs), ms, deployAlertmanager),
+		reconciler.NewOptionalUpdater(newAlertManagerClusterRole(alertmanagerCluster, rbacVerbs), ms, deployAlertmanager),
 		// create clusterrolebinding if alertmanager is enabled and namespace selector is also present in MonitoringStack
-		reconciler.NewOptionalUpdater(newClusterRoleBinding(ms, alertmanagerName), ms, deployAlertmanager && createCRB),
-		reconciler.NewOptionalUpdater(newRoleBindingForClusterRole(ms, alertmanagerName), ms, deployAlertmanager && !createCRB),
+		reconciler.NewOptionalUpdater(newClusterRoleBinding(ms, alertmanagerSA, alertmanagerCluster), ms, deployAlertmanager && createCRB),
+		reconciler.NewOptionalUpdater(newRoleBindingForClusterRole(ms, alertmanagerSA, alertmanagerCluster), ms, deployAlertmanager && !createCRB),
+
+		// Migrate away from pre-COO-2520 shared cluster RBAC names when safe.
+		newLegacyClusterRBACCleanup(ms),
 
 		// NetworkPolicies are reconciled before their selected workloads so new
 		// operand pods are governed from their creation.
@@ -80,7 +123,7 @@ func stackComponentReconcilers(
 		reconciler.NewOptionalNetworkPolicyUpdater(newAlertmanagerNetworkPolicy(ms), ms, apiReader, deployAlertmanager),
 
 		// Prometheus Deployment
-		reconciler.NewUpdater(newPrometheus(ms, prometheusName,
+		reconciler.NewUpdater(newPrometheus(ms, prometheusSA,
 			additionalScrapeConfigsSecretName,
 			thanos, prometheus), ms),
 		reconciler.NewUpdater(newPrometheusService(ms), ms),
@@ -90,7 +133,7 @@ func stackComponentReconcilers(
 			*ms.Spec.PrometheusConfig.Replicas > 1),
 
 		// Alertmanager Deployment
-		reconciler.NewOptionalUpdater(newAlertmanager(ms, alertmanagerName, alertmanager), ms, deployAlertmanager),
+		reconciler.NewOptionalUpdater(newAlertmanager(ms, alertmanagerSA, alertmanager), ms, deployAlertmanager),
 		reconciler.NewOptionalUpdater(newAlertmanagerService(ms), ms, deployAlertmanager),
 		reconciler.NewOptionalUpdater(newAlertmanagerPDB(ms), ms, deployAlertmanager && *ms.Spec.AlertmanagerConfig.Replicas > 1),
 	}
@@ -321,50 +364,50 @@ func storageForPVC(pvc *corev1.PersistentVolumeClaimSpec) *monv1.StorageSpec {
 	}
 }
 
-func newRoleBindingForClusterRole(ms *stack.MonitoringStack, rbacResourceName string) *rbacv1.RoleBinding {
+func newRoleBindingForClusterRole(ms *stack.MonitoringStack, saName, clusterRoleName string) *rbacv1.RoleBinding {
 	roleBinding := &rbacv1.RoleBinding{
 		TypeMeta: metav1.TypeMeta{
 			APIVersion: rbacv1.SchemeGroupVersion.String(),
 			Kind:       "RoleBinding",
 		},
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      rbacResourceName,
+			Name:      saName,
 			Namespace: ms.Namespace,
 		},
 		Subjects: []rbacv1.Subject{{
 			APIGroup:  corev1.SchemeGroupVersion.Group,
 			Kind:      "ServiceAccount",
-			Name:      rbacResourceName,
+			Name:      saName,
 			Namespace: ms.Namespace,
 		}},
 		RoleRef: rbacv1.RoleRef{
 			APIGroup: rbacv1.SchemeGroupVersion.Group,
 			Kind:     "ClusterRole",
-			Name:     rbacResourceName,
+			Name:     clusterRoleName,
 		},
 	}
 	return roleBinding
 }
 
-func newClusterRoleBinding(ms *stack.MonitoringStack, rbacResourceName string) *rbacv1.ClusterRoleBinding {
+func newClusterRoleBinding(ms *stack.MonitoringStack, saName, clusterRoleName string) *rbacv1.ClusterRoleBinding {
 	roleBinding := &rbacv1.ClusterRoleBinding{
 		TypeMeta: metav1.TypeMeta{
 			APIVersion: rbacv1.SchemeGroupVersion.String(),
 			Kind:       "ClusterRoleBinding",
 		},
 		ObjectMeta: metav1.ObjectMeta{
-			Name: rbacResourceName,
+			Name: clusterRoleName,
 		},
 		Subjects: []rbacv1.Subject{{
 			APIGroup:  corev1.SchemeGroupVersion.Group,
 			Kind:      "ServiceAccount",
-			Name:      rbacResourceName,
+			Name:      saName,
 			Namespace: ms.Namespace,
 		}},
 		RoleRef: rbacv1.RoleRef{
 			APIGroup: rbacv1.SchemeGroupVersion.Group,
 			Kind:     "ClusterRole",
-			Name:     rbacResourceName,
+			Name:     clusterRoleName,
 		},
 	}
 	return roleBinding
