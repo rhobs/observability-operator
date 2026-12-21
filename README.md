@@ -15,6 +15,10 @@ Once the operator is installed, you can follow-up with the [User Guides](docs/us
 
 ### OpenShift
 
+On OpenShift 4.16 and earlier, install the Red Hat Cluster Observability
+Operator from OperatorHub. Its bundle enables the [service-ca webhook](docs/user-guides/cr-authorization.md#admission-policy-and-webhook-fallback)
+required on these releases. The development catalog below requires Kubernetes 1.30+.
+
 Add the Observability Operator Catalog as shown below.
 
 ```
@@ -34,9 +38,9 @@ kubectl create -f ./hack/olm/subscription.yaml
 
 ####  Uninstall
 
-It is easier to use the web console to remove the installed operator.
-Instructions below removes all traces of what was setup in the previous step
-including removing the catalog.
+Use the web console or the commands below to remove the operator and catalog.
+Check for [remaining roles and bindings](docs/user-guides/cr-authorization.md#uninstall).
+
 ```
 oc delete -n operators csv \
     -l operators.coreos.com/observability-operator.operators=
@@ -53,9 +57,9 @@ oc delete crds "$(oc api-resources --api-group=monitoring.rhobs -o name)"
 
 ### Kubernetes
 
-As mentioned above, Observability Operator requires Operator Lifecycle Manager
-(OLM) to be running in cluster, so installing OLM is the first step to getting
-the Observability Operator running on k8s.
+On plain Kubernetes, the OLM bundle requires Kubernetes 1.30 or later with
+[`ValidatingAdmissionPolicy` enforcement](docs/user-guides/cr-authorization.md#admission-policy-and-webhook-fallback)
+enabled. Install Operator Lifecycle Manager (OLM) before installing the operator.
 
 
 ```
@@ -72,6 +76,9 @@ For more information, about running Observability Operator (ObO) on Kind,
 please refer to the [Developer Docs](./docs/developer.md).
 
 ####  Uninstalling
+
+Check for [remaining roles and bindings](docs/user-guides/cr-authorization.md#uninstall).
+
 ```
 kubectl delete -n operators csv \
     -l operators.coreos.com/observability-operator.operators=

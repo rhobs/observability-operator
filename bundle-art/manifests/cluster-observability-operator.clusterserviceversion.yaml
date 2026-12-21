@@ -43,7 +43,7 @@ metadata:
     certified: 'false'
     console.openshift.io/operator-monitoring-default: 'true'
     containerImage: observability-operator:1.6.0
-    createdAt: '2026-11-06T10:00:45Z'
+    createdAt: '2026-12-21T13:08:55Z'
     description: A Go based Kubernetes operator to setup and manage highly available Monitoring Stack using Prometheus, Alertmanager and Thanos Querier.
     operatorframework.io/cluster-monitoring: 'true'
     operatorframework.io/suggested-namespace: openshift-cluster-observability-operator
@@ -316,6 +316,19 @@ spec:
           - securitycontextconstraints
           verbs:
           - use
+        - apiGroups:
+          - authorization.observability.openshift.io
+          resources:
+          - alertmanagers
+          - alertmanagers/crossnamespace
+          - prometheuses
+          - prometheuses/crossnamespace
+          - prometheusagents
+          - prometheusagents/crossnamespace
+          - thanosrulers
+          - thanosrulers/crossnamespace
+          verbs:
+          - update
         serviceAccountName: obo-prometheus-operator
       - rules:
         - apiGroups:
@@ -775,6 +788,55 @@ spec:
           - get
           - list
           - watch
+        - apiGroups:
+          - admissionregistration.k8s.io
+          resourceNames:
+          - authorize-cr-writes.observability.openshift.io
+          resources:
+          - validatingadmissionpolicies
+          - validatingadmissionpolicybindings
+          - validatingwebhookconfigurations
+          verbs:
+          - create
+          - delete
+          - get
+          - list
+          - watch
+          - patch
+        - apiGroups:
+          - authorization.observability.openshift.io
+          resources:
+          - monitoringstacks
+          - monitoringstacks/crossnamespace
+          - monitoringstacks/clusterrolebindings
+          - observabilityinstallers
+          - servicemonitors/crossnamespace
+          verbs:
+          - update
+        - apiGroups:
+          - authorization.observability.openshift.io
+          resources:
+          - alertmanagers
+          - alertmanagers/crossnamespace
+          - prometheuses
+          - prometheuses/crossnamespace
+          - servicemonitors
+          - perses
+          - persesdashboards
+          - persesdatasources
+          verbs:
+          - create
+          - update
+        - apiGroups:
+          - authorization.observability.openshift.io
+          resources:
+          - alertmanagers
+          - alertmanagers/crossnamespace
+          - perses
+          - persesdashboards
+          - persesdatasources
+          verbs:
+          - delete
         serviceAccountName: observability-operator-sa
       - rules:
         - apiGroups:
@@ -943,6 +1005,12 @@ spec:
           - get
           - list
           - watch
+        - apiGroups:
+          - authorization.observability.openshift.io
+          resources:
+          - perses
+          verbs:
+          - update
         serviceAccountName: perses-operator
       deployments:
       - label:
@@ -1122,6 +1190,7 @@ spec:
               containers:
               - args:
                 - --namespace=$(NAMESPACE)
+                - --authorize-cr-writes
                 - --images=alertmanager=$(RELATED_IMAGE_ALERTMANAGER)
                 - --images=prometheus=$(RELATED_IMAGE_PROMETHEUS)
                 - --images=thanos=$(RELATED_IMAGE_THANOS)
@@ -1167,7 +1236,7 @@ spec:
                 name: operator
                 readinessProbe:
                   httpGet:
-                    path: /healthz
+                    path: /readyz
                     port: 8081
                 resources:
                   limits:
