@@ -3,8 +3,10 @@ package uiplugin
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/go-logr/logr"
+	"gopkg.in/yaml.v3"
 	"gotest.tools/v3/assert"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -31,5 +33,28 @@ func TestLoggingPluginFeatures(t *testing.T) {
 	assert.NilError(t, err)
 	assert.DeepEqual(t, info.ExtraArgs, []string{
 		"-plugin-config-path=/etc/plugin/config/config.yaml",
+	})
+}
+
+func TestMarshalLoggingPluginConfig(t *testing.T) {
+	config, err := marshalLoggingPluginConfig(&uiv1alpha1.LoggingConfig{
+		LogsLimit:            50,
+		DefaultTimeRange:     "15m",
+		Timeout:              "30s",
+		Schema:               "viaq",
+		ShowTimezoneSelector: true,
+	})
+	assert.NilError(t, err)
+
+	var got struct {
+		Logging loggingConfig `yaml:"logging"`
+	}
+	assert.NilError(t, yaml.Unmarshal([]byte(config), &got))
+	assert.DeepEqual(t, got.Logging, loggingConfig{
+		LogsLimit:            50,
+		DefaultTimeRange:     "15m",
+		Timeout:              30 * time.Second,
+		Schema:               "viaq",
+		ShowTimezoneSelector: true,
 	})
 }
