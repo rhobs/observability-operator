@@ -85,7 +85,7 @@ generate-crds: $(CONTROLLER_GEN) generate-prom-op-crds
 		output:dir=. \
 		output:rbac:dir=./deploy/operator \
 		output:crd:dir=./deploy/crds/common
-	mv deploy/operator/role.yaml deploy/operator/observability-operator-cluster-role.yaml
+	mv deploy/operator/role.yaml deploy/operator/observability-operator-rbac.yaml
 
 .PHONY: generate-kustomize
 generate-kustomize: $(KUSTOMIZE)

@@ -83,7 +83,11 @@ hand-rolling owner reference management.
 
 RBAC is generated from `+kubebuilder:rbac` markers on controller files.
 After modifying markers, run `make generate` to regenerate
-`deploy/operator/observability-operator-cluster-role.yaml`.
+`deploy/operator/observability-operator-rbac.yaml`. A marker without a
+`namespace=` argument lands in the cluster role; one with it lands in the
+namespaced role, which is bound by
+`deploy/operator/observability-operator-cluster-role-binding.yaml`. Prefer
+the namespaced form for controllers that only act in the operator namespace.
 
 ### OpenShift feature gate
 

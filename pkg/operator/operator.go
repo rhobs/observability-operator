@@ -34,6 +34,7 @@ import (
 	tqctrl "github.com/rhobs/observability-operator/pkg/controllers/monitoring/thanos-querier"
 	obsctrl "github.com/rhobs/observability-operator/pkg/controllers/observability"
 	opctrl "github.com/rhobs/observability-operator/pkg/controllers/operator"
+	opcfgctrl "github.com/rhobs/observability-operator/pkg/controllers/operatorconfig"
 	uictrl "github.com/rhobs/observability-operator/pkg/controllers/uiplugin"
 	ctrlutil "github.com/rhobs/observability-operator/pkg/controllers/util"
 )
@@ -346,6 +347,18 @@ func New(ctx context.Context, cfg *OperatorConfiguration) (*Operator, error) {
 
 	if err := tqctrl.RegisterWithManager(mgr, tqctrl.Options{Thanos: cfg.ThanosQuerier}); err != nil {
 		return nil, fmt.Errorf("unable to register the thanos querier controller with the manager: %w", err)
+	}
+
+	// The prometheus-operator admission webhook, which this controller
+	// configures, ships with both the Kubernetes and the OpenShift variants,
+	// hence the controller isn't gated on the OpenShift feature gate. Outside
+	// of OpenShift, the TLS profile is empty and the controller applies the
+	// default (Intermediate) profile.
+	if err := opcfgctrl.RegisterWithManager(mgr, opcfgctrl.Options{
+		Namespace:  cfg.Namespace,
+		TLSProfile: cfg.TLSProfile,
+	}); err != nil {
+		return nil, fmt.Errorf("unable to register the operator config controller with the manager: %w", err)
 	}
 
 	if cfg.FeatureGates.OpenShift.Enabled {
