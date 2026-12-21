@@ -12,6 +12,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/version"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -38,11 +39,17 @@ type policyClient struct {
 	approvedNamespace string
 }
 
-func (c *policyClient) Patch(ctx context.Context, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
-	if _, policy := obj.(*admissionv1.ValidatingAdmissionPolicy); policy && c.applyErr != nil {
-		return c.applyErr
+func (c *policyClient) Apply(ctx context.Context, obj runtime.ApplyConfiguration, opts ...client.ApplyOption) error {
+	if c.applyErr != nil {
+		u, err := applyConfigurationToUnstructured(obj)
+		if err != nil {
+			return err
+		}
+		if u.GetKind() == "ValidatingAdmissionPolicy" {
+			return c.applyErr
+		}
 	}
-	return c.Client.Patch(ctx, obj, patch, opts...)
+	return c.Client.Apply(ctx, obj, opts...)
 }
 
 func (c *policyClient) Create(ctx context.Context, obj client.Object, opts ...client.CreateOption) error {

@@ -1,8 +1,10 @@
 package operator
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
@@ -18,12 +20,51 @@ import (
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/util/cert"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 )
+
+// applyClient makes the fake client usable with the apply configuration that
+// reconciler.Updater wraps around a client.Object. The fake client zeroes the
+// apply configuration before unmarshalling the result into it, which clears
+// the wrapped object and fails with "json: Unmarshal(nil)". Route applies
+// through an unstructured apply configuration, which the fake client
+// special-cases, then write the result back as the real client does.
+type applyClient struct {
+	client.Client
+}
+
+func (c applyClient) Apply(ctx context.Context, obj runtime.ApplyConfiguration, opts ...client.ApplyOption) error {
+	u, err := applyConfigurationToUnstructured(obj)
+	if err != nil {
+		return err
+	}
+	if err := c.Client.Apply(ctx, client.ApplyConfigurationFromUnstructured(u), opts...); err != nil {
+		return err
+	}
+	applied, err := json.Marshal(u)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(applied, obj)
+}
+
+func applyConfigurationToUnstructured(obj runtime.ApplyConfiguration) (*unstructured.Unstructured, error) {
+	data, err := json.Marshal(obj)
+	if err != nil {
+		return nil, err
+	}
+	u := &unstructured.Unstructured{}
+	if err := json.Unmarshal(data, u); err != nil {
+		return nil, err
+	}
+	return u, nil
+}
 
 func newTestRegistration(openShift bool) *crAdmission {
 	const ns = "coo-test"
@@ -55,7 +96,7 @@ func newTestRegistration(openShift bool) *crAdmission {
 		})
 	}
 	return &crAdmission{
-		client:    builder.Build(),
+		client:    applyClient{builder.Build()},
 		discovery: testServerVersion{gitVersion: "v1.29.12+abc123"},
 		namespace: ns, openShift: openShift,
 	}
@@ -64,10 +105,11 @@ func newTestRegistration(openShift bool) *crAdmission {
 func TestWebhookTLSWithoutMetricsClientCertificate(t *testing.T) {
 	metricsTLS := &tls.Config{ClientCAs: x509.NewCertPool()}
 	var opts webhook.Options
-	unsupported := configureOpenShiftTLS(configv1.TLSProfileSpec{
+	unsupported, err := configureOpenShiftTLS(configv1.TLSProfileSpec{
 		MinTLSVersion: configv1.VersionTLS12,
 		Ciphers:       []string{"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"},
 	}, metricsTLS, &opts)
+	assert.NilError(t, err)
 	assert.Equal(t, len(unsupported), 0)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
