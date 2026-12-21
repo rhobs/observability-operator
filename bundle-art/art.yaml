@@ -8,11 +8,11 @@
 updates:
   - file: "manifests/cluster-observability-operator.clusterserviceversion.yaml" # relative to this file
     update_list:
-      - search: "olm.skipRange: '>=0.1.0 <1.5.7'"
-        replace: "olm.skipRange: '>=0.1.0 <1.5.7'"
-      - search: "version: 1.5.7"
-        replace: "version: 1.5.7"
-      - search: "name: cluster-observability-operator.v1.5.7"
-        replace: "name: cluster-observability-operator.v1.5.7"
-      - search: "replaces: cluster-observability-operator.v1.5.6"
-        replace: "replaces: cluster-observability-operator.v1.5.6"
+      - search: "olm.skipRange: '>=0.1.0 <1.5.8'"
+        replace: "olm.skipRange: '>=0.1.0 <1.5.8'"
+      - search: "version: 1.5.8"
+        replace: "version: 1.5.8"
+      - search: "name: cluster-observability-operator.v1.5.8"
+        replace: "name: cluster-observability-operator.v1.5.8"
+      - search: "replaces: cluster-observability-operator.v1.5.7"
+        replace: "replaces: cluster-observability-operator.v1.5.7"

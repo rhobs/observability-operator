@@ -42,8 +42,8 @@ metadata:
     categories: Monitoring, Observability
     certified: 'false'
     console.openshift.io/operator-monitoring-default: 'true'
-    containerImage: observability-operator:1.5.7
-    createdAt: '2026-12-16T16:24:51Z'
+    containerImage: observability-operator:1.5.8
+    createdAt: '2026-12-21T15:48:58Z'
     description: A Go based Kubernetes operator to setup and manage highly available Monitoring Stack using Prometheus, Alertmanager and Thanos Querier.
     operatorframework.io/cluster-monitoring: 'true'
     operatorframework.io/suggested-namespace: openshift-cluster-observability-operator
@@ -70,8 +70,8 @@ metadata:
     features.operators.openshift.io/csi: 'false'
     support: Cluster Observability (https://issues.redhat.com/projects/COO/)
     operators.openshift.io/valid-subscription: '["OpenShift Kubernetes Engine", "OpenShift Container Platform", "OpenShift Platform Plus"]'
-    olm.skipRange: '>=0.1.0 <1.5.7'
-  name: cluster-observability-operator.v1.5.7
+    olm.skipRange: '>=0.1.0 <1.5.8'
+  name: cluster-observability-operator.v1.5.8
   namespace: placeholder
   labels:
     operatorframework.io/arch.amd64: supported
@@ -1149,7 +1149,7 @@ spec:
       - label:
           app.kubernetes.io/component: operator
           app.kubernetes.io/name: observability-operator
-          app.kubernetes.io/version: 1.5.7
+          app.kubernetes.io/version: 1.5.8
         name: observability-operator
         spec:
           replicas: 1
@@ -1163,7 +1163,7 @@ spec:
               labels:
                 app.kubernetes.io/component: operator
                 app.kubernetes.io/name: observability-operator
-                app.kubernetes.io/version: 1.5.7
+                app.kubernetes.io/version: 1.5.8
             spec:
               affinity:
                 nodeAffinity:
@@ -1240,7 +1240,7 @@ spec:
                   value: quay.io/korrel8r/korrel8r:0.11.1
                 - name: RELATED_IMAGE_CLUSTER_HEALTH_ANALYZER
                   value: quay.io/openshiftanalytics/cluster-health-analyzer:v1.1.1
-                image: observability-operator:1.5.7
+                image: observability-operator:1.5.8
                 imagePullPolicy: Always
                 livenessProbe:
                   httpGet:
@@ -1384,7 +1384,7 @@ spec:
   maturity: alpha
   provider:
     name: Red Hat
-  version: 1.5.7
+  version: 1.5.8
   webhookdefinitions:
   - admissionReviewVersions:
     - v1
@@ -1446,7 +1446,7 @@ spec:
     webhookPath: /admission-prometheusrules/validate
   relatedImages:
   - name: cluster-observability-operator
-    image: observability-operator:1.5.7
+    image: observability-operator:1.5.8
   - name: prometheus-config-reloader
     image: quay.io/rhobs/obo-prometheus-config-reloader:v0.93.1-rhobs1
   - name: alertmanager
@@ -1493,4 +1493,4 @@ spec:
     image: quay.io/openshift-observability-ui/perses:v0.54.0
   - name: perses-operator
     image: quay.io/openshift-observability-ui/perses-operator:v0.4.0
-  replaces: cluster-observability-operator.v1.5.6
+  replaces: cluster-observability-operator.v1.5.7
