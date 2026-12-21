@@ -150,7 +150,10 @@ type LoggingConfig struct {
 
 	// Schema is the schema to use for logs querying and display.
 	//
-	// Defaults to "viaq" if not specified. Use "otel" for OpenTelemetry schema, or "select" to allow users to choose the schema from the UI.
+	// When omitted, the operator derives the schema from the LokiStack target of a
+	// ClusterLogForwarder output. Use "viaq" or "otel" to explicitly select a schema,
+	// or "select" to allow users to choose the schema from the UI. An explicit value
+	// always takes precedence over automatic detection.
 	//
 	// +operator-sdk:csv:customresourcedefinitions:type=spec,displayName="OCP Console Logs Schema",xDescriptors={"urn:alm:descriptor:com.tectonic.ui:ocpConsoleLogsSchema"}
 	// +kubebuilder:validation:Optional

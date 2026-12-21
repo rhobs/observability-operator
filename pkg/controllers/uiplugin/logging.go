@@ -12,7 +12,9 @@ import (
 	"gopkg.in/yaml.v3"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
@@ -37,6 +39,20 @@ func createLoggingPluginInfo(plugin *uiv1alpha1.UIPlugin, namespace, name, image
 	lokiStackNamespace := lokiStack.Namespace
 
 	config := plugin.Spec.Logging
+	if config == nil {
+		config = &uiv1alpha1.LoggingConfig{}
+	}
+	resolvedSchema, warning, resolutionErr := resolveLoggingSchema(ctx, dk, lokiStack, config.Schema, logger)
+	if resolutionErr != nil {
+		return nil, resolutionErr
+	}
+	if warning != "" {
+		logger.Info(warning, "uiplugin", types.NamespacedName{Name: plugin.Name, Namespace: plugin.Namespace}.String())
+	}
+
+	configCopy := *config
+	configCopy.Schema = resolvedSchema
+	config = &configCopy
 
 	configYaml, err := marshalLoggingPluginConfig(config)
 	if err != nil {
@@ -180,6 +196,95 @@ func loggingClusterRole(tenant string) *rbacv1.ClusterRole {
 
 var lokiStackResource = schema.GroupVersionResource{
 	Group: "loki.grafana.com", Version: "v1", Resource: "lokistacks",
+}
+
+var clusterLogForwarderResource = schema.GroupVersionResource{
+	Group: "observability.openshift.io", Version: "v1", Resource: "clusterlogforwarders",
+}
+
+// resolveLoggingSchema applies an explicit UIPlugin schema unchanged. Otherwise,
+// it derives a schema from LokiStack outputs in ClusterLogForwarder resources.
+// ViaQ is the deterministic backward-compatible fallback for missing or ambiguous
+// data-model information.
+func resolveLoggingSchema(ctx context.Context, dk dynamic.Interface, lokiStack *types.NamespacedName, explicitSchema string, logger logr.Logger) (string, string, error) {
+	if explicitSchema != "" {
+		return explicitSchema, "", nil
+	}
+
+	clfs, err := dk.Resource(clusterLogForwarderResource).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		if apierrors.IsNotFound(err) || strings.Contains(strings.ToLower(err.Error()), "the server could not find the requested resource") {
+			logger.Info("ClusterLogForwarder API is unavailable; using the ViaQ logging schema fallback")
+			return "viaq", "ClusterLogForwarder API is unavailable; using the ViaQ logging schema fallback", nil
+		}
+		return "", "", fmt.Errorf("failed to list ClusterLogForwarders for LokiStack %s/%s: %w", lokiStack.Namespace, lokiStack.Name, err)
+	}
+
+	resolvedModels := map[string]struct{}{}
+	matchingOutputs := 0
+	for _, clf := range clfs.Items {
+		outputs, found, err := unstructured.NestedSlice(clf.Object, "spec", "outputs")
+		if err != nil {
+			return "", "", fmt.Errorf("failed reading outputs from ClusterLogForwarder %s/%s: %w", clf.GetNamespace(), clf.GetName(), err)
+		}
+		if !found {
+			continue
+		}
+
+		for _, rawOutput := range outputs {
+			output, ok := rawOutput.(map[string]interface{})
+			if !ok {
+				continue
+			}
+			outputType, _, _ := unstructured.NestedString(output, "type")
+			if outputType != "lokiStack" {
+				continue
+			}
+
+			targetName, _, _ := unstructured.NestedString(output, "lokiStack", "target", "name")
+			targetNamespace, _, _ := unstructured.NestedString(output, "lokiStack", "target", "namespace")
+			if targetNamespace == "" {
+				targetNamespace = clf.GetNamespace()
+			}
+			if targetName != lokiStack.Name || targetNamespace != lokiStack.Namespace {
+				continue
+			}
+
+			matchingOutputs++
+			dataModel, found, _ := unstructured.NestedString(output, "lokiStack", "dataModel")
+			if !found || dataModel == "" {
+				// ViaQ is the current OpenShift Logging default when dataModel is omitted.
+				resolvedModels["viaq"] = struct{}{}
+				continue
+			}
+
+			switch strings.ToLower(dataModel) {
+			case "viaq":
+				resolvedModels["viaq"] = struct{}{}
+			case "otel":
+				resolvedModels["otel"] = struct{}{}
+			default:
+				resolvedModels["unsupported:"+dataModel] = struct{}{}
+			}
+		}
+	}
+
+	if matchingOutputs == 0 {
+		return "viaq", "No LokiStack output in a ClusterLogForwarder targets " + lokiStack.Namespace + "/" + lokiStack.Name + "; using the ViaQ logging schema fallback", nil
+	}
+	if len(resolvedModels) == 1 {
+		for model := range resolvedModels {
+			if model == "viaq" || model == "otel" {
+				return model, "", nil
+			}
+		}
+	}
+	if len(resolvedModels) == 1 {
+		for model := range resolvedModels {
+			return "viaq", "ClusterLogForwarder uses unsupported data model " + strings.TrimPrefix(model, "unsupported:") + " for " + lokiStack.Namespace + "/" + lokiStack.Name + "; using the ViaQ logging schema fallback", nil
+		}
+	}
+	return "viaq", "Multiple ClusterLogForwarder outputs target " + lokiStack.Namespace + "/" + lokiStack.Name + " with conflicting data models; using the ViaQ logging schema fallback", nil
 }
 
 // getLokiStack returns the LokiStack resource to use for the logging plugin.
