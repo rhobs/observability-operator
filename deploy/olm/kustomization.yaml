@@ -14,7 +14,7 @@ resources:
 images:
 - name: observability-operator
   newName: observability-operator
-  newTag: 1.5.7
+  newTag: 1.5.8
 
 # Controllers patch finalizers even on cross-namespace resources.
 # COO also updates Thanos ServiceMonitors with user-added namespace selectors.
