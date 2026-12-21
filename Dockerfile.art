@@ -8,9 +8,10 @@ ENV GOFLAGS='-mod=readonly'
 ENV GOTOOLCHAIN=local
 ENV CGO_ENABLED=1
 ENV GOEXPERIMENT=strictfipsruntime
+ENV GOFIPS140=certified
 
 # Build
-RUN GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -a -tags netgo,osusergo -o manager cmd/operator/main.go
+RUN GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -a -tags netgo,osusergo,no_openssl -o manager cmd/operator/main.go
 
 FROM registry.redhat.io/openshift4/ose-cli-rhel9 AS origincli
 
