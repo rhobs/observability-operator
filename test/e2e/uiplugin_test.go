@@ -38,6 +38,14 @@ func TestUIPlugin(t *testing.T) {
 			name:     "Create troubleshooting-panel UIPlugin",
 			scenario: troubleshootingPanelUIPlugin,
 		},
+		{
+			name:     "Shared frontend: delete Monitoring last",
+			scenario: sharedFrontendLifecycle(uiv1.TroubleshootingPanelPluginName, uiv1.DistributedTracingPluginName, uiv1.MonitoringPluginName),
+		},
+		{
+			name:     "Shared frontend: delete Monitoring first",
+			scenario: sharedFrontendLifecycle(uiv1.MonitoringPluginName, uiv1.TroubleshootingPanelPluginName, uiv1.DistributedTracingPluginName),
+		},
 	}
 
 	for _, tc := range ts {
@@ -54,9 +62,10 @@ func troubleshootingPanelUIPlugin(t *testing.T) {
 	err := f.K8sClient.Create(t.Context(), tp)
 	assert.NilError(t, err, "failed to create a troubleshooting-panel UIPlugin")
 
+	// The panel is served by the shared frontend, not a CR-named Deployment.
 	tpDeployment := appsv1.Deployment{}
-	f.GetResourceWithRetry(t, uiv1.TroubleshootingPanelPluginName, uiPluginInstallNS, &tpDeployment)
-	f.AssertDeploymentReady(uiv1.TroubleshootingPanelPluginName, uiPluginInstallNS, framework.WithTimeout(5*time.Minute))(t)
+	f.GetResourceWithRetry(t, sharedFrontendName, uiPluginInstallNS, &tpDeployment)
+	f.AssertDeploymentReady(sharedFrontendName, uiPluginInstallNS, framework.WithTimeout(5*time.Minute))(t)
 
 	korrel8rDeployment := appsv1.Deployment{}
 	f.GetResourceWithRetry(t, "korrel8r", uiPluginInstallNS, &korrel8rDeployment)

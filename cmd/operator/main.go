@@ -41,16 +41,16 @@ import (
 // prometheus-operator. For thanos we use the default version from
 // prometheus-operator.
 var defaultImages = map[string]string{
-	"prometheus":               "",
-	"alertmanager":             "",
-	"thanos":                   obopo.DefaultThanosImage,
-	"ui-troubleshooting-panel": "quay.io/openshift-observability-ui/troubleshooting-panel-console-plugin:v1.1.0",
-	"ui-distributed-tracing":   "quay.io/openshift-observability-ui/distributed-tracing-console-plugin:v1.2.0",
-	"ui-logging":               "quay.io/openshift-observability-ui/logging-view-plugin:v6.3.0",
-	"korrel8r":                 "quay.io/korrel8r/korrel8r:0.13.8",
-	"health-analyzer":          "quay.io/openshiftanalytics/cluster-health-analyzer:v1.2.0",
-	"ui-monitoring":            "quay.io/openshift-observability-ui/monitoring-console-plugin:v1.1.0",
-	"perses":                   "quay.io/openshift-observability-ui/perses:v0.55.1",
+	"prometheus":      "",
+	"alertmanager":    "",
+	"thanos":          obopo.DefaultThanosImage,
+	"korrel8r":        "quay.io/korrel8r/korrel8r:0.13.8",
+	"health-analyzer": "quay.io/openshiftanalytics/cluster-health-analyzer:v1.2.0",
+	// Temporary: no official release serves all four shared UIPlugin signals yet.
+	// This consolidated build lacks the per-signal timeout schema; replace it with
+	// an official release that has it.
+	"ui-monitoring": "quay.io/rh-ee-dchromik/monitoring-console-plugin:OU-1598-single-monitoring-plugin@sha256:2a268ffb521c82e216d536589417c2574e23e7d8ace5c98d35c1e341d21af26b",
+	"perses":        "quay.io/openshift-observability-ui/perses:v0.55.1",
 }
 
 func imagesUsed() []string {
