@@ -134,6 +134,16 @@ patches:
             - --web.enable-tls=true
             - --web.cert-file=/tmp/k8s-webhook-server/serving-certs/tls.crt
             - --web.key-file=/tmp/k8s-webhook-server/serving-certs/tls.key
+            # The TLS settings follow the cluster TLS profile. The variables
+            # below come from the admission-webhook-envvars ConfigMap, which
+            # is maintained by the observability-operator.
+            - --web.tls-min-version=$(TLS_MIN_VERSION)
+            - --web.tls-cipher-suites=$(TLS_CIPHER_SUITES)
+            envFrom:
+            # Every key is always present, so the $(VAR) references above
+            # always resolve.
+            - configMapRef:
+                name: admission-webhook-envvars
 - patch: |-
     apiVersion: apps/v1
     kind: Deployment
