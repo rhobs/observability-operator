@@ -19,10 +19,8 @@ monitoring-plugin image and runtime contract from
 - Aggregate every effective shared `UIPlugin` CR into one frontend Deployment,
   Service, ServiceAccount, ConfigMap, ConsolePlugin, frontend NetworkPolicy and
   merged RBAC, using fixed `monitoring*` names.
-- Gate the shared path per signal through a new `SharedDeployment` compatibility
-  matrix flag. Monitoring, Logging, DistributedTracing and TroubleshootingPanel
-  are all enabled; the flag remains the switch that keeps a signal on the legacy
-  per-CR path.
+- Use the `ui-monitoring` image for every supported signal. Do not deploy or
+  require images for standalone frontends.
 - Reconcile the shared frontend from a full, uncached list of all `UIPlugin` CRs
   on every event, independent of the triggering CR, and fan the shared result out
   to each contributor's `Available`, `Reconciled` and `Degraded` conditions.
@@ -50,7 +48,7 @@ No changes to the `observability.openshift.io/v1alpha1` `UIPlugin` API.
 
 - `uiplugin-shared-deployment`: aggregation, ownership, status, console
   publication, cutover, cleanup and teardown of the single shared UIPlugin
-  frontend, plus the per-signal gating that lets signals migrate one at a time.
+  frontend.
 
 ### Modified Capabilities
 
@@ -61,8 +59,7 @@ None.
 - `pkg/controllers/uiplugin` (routing, planning, rendering, reconciliation,
   status, cleanup, teardown, RBAC, Korrel8r) and `pkg/reconciler` (guarded shared
   updates and deletion).
-- `pkg/controllers/uiplugin/compatibility_matrix.go`: new `SharedDeployment` flag
-  and per-signal opt-in.
+- Operator defaults and ART bundle: remove the three standalone frontend images.
 - Runtime contract with the merged monitoring plugin from OU-1597 (feature flags,
   config sections, proxy aliases) and the monitoring-plugin per-signal timeout
   change. The configured `ui-monitoring` image must serve all four signals.

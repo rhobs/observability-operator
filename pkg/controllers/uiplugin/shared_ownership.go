@@ -54,8 +54,8 @@ func (rm resourceManager) provenWithdrawnSharedOwner(plan *sharedPlan) reconcile
 		if owner.Name == uiv1alpha1.MonitoringPluginName {
 			signalType = uiv1alpha1.TypeMonitoring
 		}
-		entry, err := lookupImageAndFeatures(signalType, rm.clusterVersion)
-		if err != nil || !entry.SharedDeployment || owner.APIVersion != uiv1alpha1.GroupVersion.String() || owner.Kind != "UIPlugin" {
+		_, err := lookupImageAndFeatures(signalType, rm.clusterVersion)
+		if err != nil || owner.APIVersion != uiv1alpha1.GroupVersion.String() || owner.Kind != "UIPlugin" {
 			return fmt.Errorf("not a shared UIPlugin owner: %v", owner)
 		}
 		plugin := &uiv1alpha1.UIPlugin{}

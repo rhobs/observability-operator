@@ -42,32 +42,21 @@ func pluginBackendNetworkPolicyReconcilers(plugin *uiv1alpha1.UIPlugin, info UIP
 	}
 }
 
-func newPluginBackendNetworkPolicy(pluginName string, pluginType uiv1alpha1.UIPluginType, namespace string) *networkingv1.NetworkPolicy {
-	ports := []networkingv1.NetworkPolicyPort{{
-		Protocol: ptr.To(corev1.ProtocolTCP),
-		Port:     ptr.To(intstr.FromInt32(pluginBackendPort)),
-	}}
-	if pluginType == uiv1alpha1.TypeMonitoring {
-		ports = append(ports,
-			networkingv1.NetworkPolicyPort{
-				Protocol: ptr.To(corev1.ProtocolTCP),
-				Port:     ptr.To(intstr.FromInt32(monitoringAlertmanagerProxyPort)),
-			},
-			networkingv1.NetworkPolicyPort{
-				Protocol: ptr.To(corev1.ProtocolTCP),
-				Port:     ptr.To(intstr.FromInt32(monitoringThanosQueryProxyPort)),
-			},
-		)
+func newPluginBackendNetworkPolicy(namespace string) *networkingv1.NetworkPolicy {
+	ports := []networkingv1.NetworkPolicyPort{
+		{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromInt32(pluginBackendPort))},
+		{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromInt32(monitoringAlertmanagerProxyPort))},
+		{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromInt32(monitoringThanosQueryProxyPort))},
 	}
 
 	return &networkingv1.NetworkPolicy{
 		TypeMeta: metav1.TypeMeta{APIVersion: networkingv1.SchemeGroupVersion.String(), Kind: "NetworkPolicy"},
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      pluginName + networkPolicyNameSuffix,
+			Name:      sharedPluginName + networkPolicyNameSuffix,
 			Namespace: namespace,
 		},
 		Spec: networkingv1.NetworkPolicySpec{
-			PodSelector: metav1.LabelSelector{MatchLabels: componentLabels(pluginName)},
+			PodSelector: metav1.LabelSelector{MatchLabels: componentLabels(sharedPluginName)},
 			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress, networkingv1.PolicyTypeEgress},
 			Ingress: []networkingv1.NetworkPolicyIngressRule{{
 				From: []networkingv1.NetworkPolicyPeer{{

@@ -87,13 +87,10 @@ func TestSharedPlanLeavesLegacyIndependent(t *testing.T) {
 		objects = append(objects, &uiv1alpha1.UIPlugin{ObjectMeta: metav1.ObjectMeta{Name: string(pluginType)}, Spec: uiv1alpha1.UIPluginSpec{Type: pluginType}})
 	}
 	rm := planTestManager(t, objects...)
-	// Legacy info must not be resolved by the shared planner: the legacy
-	// configs/images/discovery clients above are deliberately absent.
 	// An absent monitoring section is an expected withdrawal, so it does not add
-	// an error even before the legacy path renders the plugin.
+	// an error.
 	plan, err := rm.planSharedReconciliation(t.Context())
 	assert.NilError(t, err)
-	assert.Equal(t, len(plan.Legacy), 1)
 	assert.Equal(t, len(plan.Signals), 1)
 	assert.Equal(t, len(plan.Errors), 0)
 	assert.Assert(t, plan.State == nil)

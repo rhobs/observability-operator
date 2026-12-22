@@ -1,9 +1,6 @@
 package uiplugin
 
 import (
-	"context"
-	"errors"
-	"slices"
 	"testing"
 
 	osv1 "github.com/openshift/api/console/v1"
@@ -13,10 +10,8 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	uiv1alpha1 "github.com/rhobs/observability-operator/pkg/apis/uiplugin/v1alpha1"
@@ -65,6 +60,36 @@ func TestLiveSharedMonitoringRouting(t *testing.T) {
 	assert.Equal(t, result, ctrl.Result{})
 }
 
+func TestAllSignalsUseOneFrontend(t *testing.T) {
+	plugins := []*uiv1alpha1.UIPlugin{
+		reconcileTestMonitoring(uiv1alpha1.MonitoringPluginName),
+		reconcileTestLogging(t, uiv1alpha1.LoggingPluginName),
+		cleanupTestSignalPlugin(uiv1alpha1.DistributedTracingPluginName, uiv1alpha1.TypeDistributedTracing),
+		cleanupTestSignalPlugin(uiv1alpha1.TroubleshootingPanelPluginName, uiv1alpha1.TypeTroubleshootingPanel),
+	}
+	rm := sharedReconcileTestManager(t, plugins...)
+	for _, plugin := range plugins {
+		_, err := liveReconcile(t, rm, plugin.Name)
+		assert.NilError(t, err, "reconcile %s without a standalone image", plugin.Name)
+	}
+	// Verify before cutover, which would remove any mistakenly created standalone frontend.
+	assertSharedRegistration(t, rm, false)
+	for _, plugin := range plugins[1:] {
+		err := rm.apiReader.Get(t.Context(), client.ObjectKey{Namespace: "operator", Name: plugin.Name}, &appsv1.Deployment{})
+		assert.Assert(t, apierrors.IsNotFound(err), "unexpected standalone Deployment for %s: %v", plugin.Name, err)
+	}
+	markSharedAvailable(t, rm)
+	_, err := liveReconcile(t, rm, plugins[0].Name)
+	assert.NilError(t, err, "publish shared frontend")
+	frontends := &osv1.ConsolePluginList{}
+	assert.NilError(t, rm.apiReader.List(t.Context(), frontends), "list published frontends")
+	assert.Equal(t, len(frontends.Items), 1, "all four signals must share one ConsolePlugin")
+	frontend := frontends.Items[0]
+	assert.DeepEqual(t, consolePlugins(t, rm), []string{ConsoleNameForType(uiv1alpha1.TypeMonitoring)})
+	assert.Equal(t, frontend.Spec.Backend.Service.Name, sharedPluginName, "shared Service")
+	assert.Equal(t, len(frontend.OwnerReferences), len(plugins), "every signal owns the shared frontend")
+}
+
 func TestLiveSharedWithdrawalEvents(t *testing.T) {
 	for _, mode := range []string{"disabled", "deleting", "absent"} {
 		t.Run(mode, func(t *testing.T) {
@@ -93,98 +118,10 @@ func TestLiveSharedWithdrawalEvents(t *testing.T) {
 	}
 }
 
-func TestLiveSharedErrorsDoNotStarveLegacy(t *testing.T) {
-	disableSharedSignalForTest(t, uiv1alpha1.TypeDistributedTracing)
-	for _, stage := range []string{"render", "list", "metadata", "runtime", "status"} {
-		t.Run(stage, func(t *testing.T) {
-			monitoring := reconcileTestMonitoring(sharedPluginName)
-			tracing := sharedTestSignals(t)[2].Plugin
-			tracing.UID = "tracing-uid"
-			tracing.Spec.DistributedTracing = &uiv1alpha1.DistributedTracingConfig{Timeout: "60s"}
-			tracing.Annotations = map[string]string{"observability.openshift.io/api-support": string(GeneralAvailability)}
-			rm := sharedReconcileTestManager(t, monitoring, tracing)
-			rm.pluginConf.Images["ui-distributed-tracing"] = "tracing-image"
-			failure := errors.New("shared denied")
-			if stage == "render" {
-				// A missing image makes the shared contribution unresolvable.
-				delete(rm.pluginConf.Images, "ui-monitoring")
-			}
-			rm.k8sClient = sharedControllerFailureClient(rm.k8sClient.(client.WithWatch), monitoring, stage, failure)
-			if stage == "list" {
-				rm.apiReader = rm.k8sClient
-			}
-			_, err := liveReconcile(t, rm, tracing.Name)
-			assert.Assert(t, err != nil)
-			if stage != "render" {
-				assert.Assert(t, errors.Is(err, failure))
-			}
-			deployment := &appsv1.Deployment{}
-			assert.NilError(t, rm.apiReader.Get(t.Context(), client.ObjectKey{Namespace: "operator", Name: tracing.Name}, deployment))
-			assert.Equal(t, deployment.Spec.Template.Spec.Containers[0].Image, "tracing-image")
-			assert.NilError(t, rm.apiReader.Get(t.Context(), client.ObjectKeyFromObject(tracing), tracing))
-			assert.Assert(t, meta.IsStatusConditionTrue(tracing.Status.Conditions, string(uiv1alpha1.AvailableCondition)))
-		})
-	}
-}
-
-func sharedControllerFailureClient(c client.WithWatch, plugin *uiv1alpha1.UIPlugin, stage string, failure error) client.Client {
-	return interceptor.NewClient(c, interceptor.Funcs{
-		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
-			if _, ok := list.(*uiv1alpha1.UIPluginList); ok && stage == "list" {
-				return failure
-			}
-			return c.List(ctx, list, opts...)
-		},
-		Patch: func(ctx context.Context, c client.WithWatch, object client.Object, patch client.Patch, opts ...client.PatchOption) error {
-			if object.GetName() == plugin.Name && stage == "metadata" {
-				return failure
-			}
-			return c.Patch(ctx, object, patch, opts...)
-		},
-		Apply: func(ctx context.Context, c client.WithWatch, config runtime.ApplyConfiguration, opts ...client.ApplyOption) error {
-			object, err := recordedObject(config)
-			if err != nil {
-				return err
-			}
-			if object.GetKind() == "Deployment" && object.GetName() == sharedPluginName && stage == "runtime" {
-				return failure
-			}
-			return c.Apply(ctx, config, opts...)
-		},
-		SubResourceUpdate: func(ctx context.Context, c client.Client, name string, object client.Object, opts ...client.SubResourceUpdateOption) error {
-			if object.GetName() == plugin.Name && stage == "status" {
-				return failure
-			}
-			return c.SubResource(name).Update(ctx, object, opts...)
-		},
-	})
-}
-
-func TestLiveLegacyErrorDoesNotStarveShared(t *testing.T) {
-	disableSharedSignalForTest(t, uiv1alpha1.TypeDistributedTracing)
-	monitoring := reconcileTestMonitoring(sharedPluginName)
-	legacy := sharedTestSignals(t)[2].Plugin
-	legacy.UID = "tracing-uid"
-	legacy.Spec.DistributedTracing = &uiv1alpha1.DistributedTracingConfig{Timeout: "60s"}
-	legacy.Annotations = map[string]string{"observability.openshift.io/api-support": string(GeneralAvailability)}
-	rm := sharedReconcileTestManager(t, monitoring, legacy)
-	delete(rm.pluginConf.Images, "ui-distributed-tracing")
-	_, err := liveReconcile(t, rm, legacy.Name)
-	assert.ErrorContains(t, err, "no image provided")
-	deployment, err := rm.getSharedDeployment(t.Context())
-	assert.NilError(t, err)
-	assert.Assert(t, deployment != nil)
-	markSharedAvailable(t, rm)
-	_, err = liveReconcile(t, rm, legacy.Name)
-	assert.ErrorContains(t, err, "no image provided")
-	assertSharedRegistration(t, rm, true)
-}
-
 func TestLivePlacementConflictRetainsDeployment(t *testing.T) {
 	monitoring := reconcileTestMonitoring(sharedPluginName)
 	monitoring.Spec.Deployment = &uiv1alpha1.DeploymentConfig{NodeSelector: map[string]string{"node": "first"}}
 	rm := sharedReconcileTestManager(t, monitoring)
-	rm.pluginConf.Images["ui-distributed-tracing"] = "tracing-image"
 	_, err := liveReconcile(t, rm, monitoring.Name)
 	assert.NilError(t, err)
 	markSharedAvailable(t, rm)
@@ -214,37 +151,25 @@ func TestLivePlacementConflictRetainsDeployment(t *testing.T) {
 	}
 }
 
-func TestLiveMonitoringUsesMatrixRouting(t *testing.T) {
-	disableSharedSignalForTest(t, uiv1alpha1.TypeMonitoring)
-	plugin := reconcileTestMonitoring(sharedPluginName)
-	plugin.Annotations = map[string]string{"observability.openshift.io/api-support": string(GeneralAvailability)}
-	rm := sharedReconcileTestManager(t, plugin)
-	_, err := liveReconcile(t, rm, plugin.Name)
-	assert.NilError(t, err)
-	deployment := &appsv1.Deployment{}
-	assert.NilError(t, rm.apiReader.Get(t.Context(), client.ObjectKey{Namespace: "operator", Name: plugin.Name}, deployment))
-	assert.Equal(t, metav1.GetControllerOf(deployment).UID, plugin.UID)
-}
-
 func TestSharedRoutingOffPreservesConsoleRegistration(t *testing.T) {
-	for _, mode := range []string{"all signals off", "no match for cluster version"} {
-		t.Run(mode, func(t *testing.T) {
-			original := compatibilityMatrix
-			compatibilityMatrix = slices.Clone(original)
-			t.Cleanup(func() { compatibilityMatrix = original })
-			for i := range compatibilityMatrix {
-				if mode == "all signals off" {
-					compatibilityMatrix[i].SharedDeployment = false
-				} else {
-					compatibilityMatrix[i].MinClusterVersion = "v4.24"
-				}
-			}
-			rm := sharedReconcileTestManager(t)
-			assert.NilError(t, rm.registerPluginWithConsole(t.Context(), getBasePluginInfo("operator", sharedPluginName, "")))
-			_, err := liveReconcile(t, rm, "missing")
-			assert.NilError(t, err)
-			assertSharedRegistration(t, rm, true)
-		})
+	plugin := reconcileTestMonitoring(sharedPluginName)
+	rm := sharedReconcileTestManager(t, plugin)
+	installSharedFrontend(t, rm)
+	rm.clusterVersion = "4.21.0"
+	for _, name := range []string{"missing", plugin.Name} {
+		_, err := liveReconcile(t, rm, name)
+		if name == plugin.Name {
+			assert.ErrorContains(t, err, "not supported", "reject an incompatible plugin")
+			assert.NilError(t, rm.apiReader.Get(t.Context(), client.ObjectKeyFromObject(plugin), plugin), "read unsupported plugin status")
+			available := meta.FindStatusCondition(plugin.Status.Conditions, string(uiv1alpha1.AvailableCondition))
+			assert.Assert(t, available != nil, "unsupported plugin must have an Available condition")
+			assert.Equal(t, available.Reason, FailedToReconcileReason, "an unsupported plugin is not waiting on rollout")
+		} else {
+			assert.NilError(t, err, "ignore missing plugin on unsupported cluster")
+		}
+		assertSharedRegistration(t, rm, true)
+		deployment := &appsv1.Deployment{}
+		assert.NilError(t, rm.apiReader.Get(t.Context(), client.ObjectKey{Namespace: "operator", Name: sharedPluginName}, deployment), "do not tear down an unsupported cluster's frontend")
 	}
 }
 

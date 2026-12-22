@@ -10,7 +10,6 @@ import (
 	"strings"
 	"text/template"
 
-	"github.com/go-logr/logr"
 	osv1 "github.com/openshift/api/console/v1"
 	"golang.org/x/mod/semver"
 	appsv1 "k8s.io/api/apps/v1"
@@ -19,7 +18,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
-	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	uiv1alpha1 "github.com/rhobs/observability-operator/pkg/apis/uiplugin/v1alpha1"
 	"github.com/rhobs/observability-operator/pkg/reconciler"
@@ -62,32 +60,6 @@ func IsVersionAheadOrEqual(currentVersion, version string) bool {
 	canonicalMinVersion := fmt.Sprintf("%s-0", semver.Canonical(version))
 
 	return semver.Compare(currentVersion, canonicalMinVersion) >= 0
-}
-
-func pluginComponentReconcilers(plugin *uiv1alpha1.UIPlugin, pluginInfo UIPluginInfo, logger logr.Logger, apiReader client.Reader) []reconciler.Reconciler {
-	if pluginInfo.AreMonitoringFeatsDisabled {
-		return pluginBackendReconcilers(plugin, pluginInfo, logger, apiReader)
-	}
-	components := pluginFrontendReconcilers(plugin, pluginInfo, apiReader)
-	return append(components, pluginBackendReconcilers(plugin, pluginInfo, logger, apiReader)...)
-}
-
-func pluginFrontendReconcilers(plugin *uiv1alpha1.UIPlugin, info UIPluginInfo, apiReader client.Reader) []reconciler.Reconciler {
-	components := []reconciler.Reconciler{
-		reconciler.NewUpdater(newServiceAccount(info.Name, info.ResourceNamespace), plugin),
-		// Keep the guarded policy updater ahead of the workload it selects.
-		reconciler.NewNetworkPolicyUpdater(newPluginBackendNetworkPolicy(info.Name, plugin.Spec.Type, info.ResourceNamespace), plugin, apiReader),
-		reconciler.NewUpdater(newDeployment(info, info.ResourceNamespace, plugin.Spec.Deployment), plugin),
-		reconciler.NewUpdater(newService(info, info.ResourceNamespace), plugin),
-		reconciler.NewUpdater(newConsolePlugin(info, info.ResourceNamespace), plugin),
-	}
-	if info.ConfigMap != nil {
-		components = append(components, reconciler.NewUpdater(info.ConfigMap, plugin))
-	}
-	for _, object := range contributorRBACObjects(sharedSignal{Plugin: plugin, Info: &info}) {
-		components = append(components, reconciler.NewUpdater(object, plugin))
-	}
-	return components
 }
 
 func newClusterRoleBinding(namespace string, serviceAccountName string, roleName string, name string) *rbacv1.ClusterRoleBinding {
@@ -318,41 +290,6 @@ func createNodeSelectorAndTolerations(config *uiv1alpha1.DeploymentConfig) (map[
 	}
 
 	return nodeSelector, config.Tolerations
-}
-
-func newService(info UIPluginInfo, namespace string) *corev1.Service {
-	if info.ConsoleName == "monitoring-console-plugin" {
-		return newMonitoringService(info.Name, namespace)
-	}
-
-	annotations := map[string]string{
-		"service.alpha.openshift.io/serving-cert-secret-name": info.Name,
-	}
-
-	return &corev1.Service{
-		TypeMeta: metav1.TypeMeta{
-			APIVersion: corev1.SchemeGroupVersion.String(),
-			Kind:       "Service",
-		},
-		ObjectMeta: metav1.ObjectMeta{
-			Name:        info.Name,
-			Namespace:   namespace,
-			Labels:      componentLabels(info.Name),
-			Annotations: annotations,
-		},
-		Spec: corev1.ServiceSpec{
-			Ports: []corev1.ServicePort{
-				{
-					Port:       port,
-					Name:       "http",
-					Protocol:   corev1.ProtocolTCP,
-					TargetPort: intstr.FromInt32(port),
-				},
-			},
-			Selector: componentLabels(info.Name),
-			Type:     corev1.ServiceTypeClusterIP,
-		},
-	}
 }
 
 // componentsHealthClusterRole creates a new clusterrole with the provided name.

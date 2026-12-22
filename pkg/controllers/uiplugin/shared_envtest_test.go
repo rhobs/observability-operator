@@ -97,7 +97,7 @@ func seedSharedEnvtestLegacy(t *testing.T, rm resourceManager, plugin *uiv1alpha
 	legacy.Spec.Template.Labels = map[string]string{"legacy": "stable"}
 	assert.NilError(t, controllerutil.SetControllerReference(plugin, legacy, rm.scheme))
 	assert.NilError(t, rm.k8sClient.Create(t.Context(), legacy))
-	service := newService(*getBasePluginInfo("operator", sharedPluginName, "legacy-image"), "operator")
+	service := newMonitoringService(sharedPluginName, "operator")
 	assert.NilError(t, controllerutil.SetControllerReference(plugin, service, rm.scheme))
 	assert.NilError(t, rm.k8sClient.Create(t.Context(), service))
 	config := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: sharedConfigMapName, Namespace: "operator"}}
@@ -144,7 +144,6 @@ func TestSharedControllerAPIServerTakeover(t *testing.T) {
 
 func TestSharedControllerAPIServerRBAC(t *testing.T) {
 	rm := sharedEnvtestManager(t)
-	rm.pluginConf.Images["ui-distributed-tracing"] = "tracing-image"
 	monitoring := reconcileTestMonitoring(sharedPluginName)
 	tracing := sharedTestSignals(t)[2].Plugin
 	for _, plugin := range []*uiv1alpha1.UIPlugin{monitoring, tracing} {

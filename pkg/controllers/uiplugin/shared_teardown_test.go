@@ -256,7 +256,6 @@ func TestSharedFrontendOwnershipAcrossSignals(t *testing.T) {
 	monitoring := reconcileTestMonitoring("monitoring")
 	tracing := cleanupTestSignalPlugin(uiv1alpha1.DistributedTracingPluginName, uiv1alpha1.TypeDistributedTracing)
 	rm := sharedReconcileTestManager(t, monitoring, tracing)
-	rm.pluginConf.Images["ui-distributed-tracing"] = "tracing-image"
 	installed := installSharedFrontend(t, rm)
 
 	deployment, err := rm.getSharedDeployment(t.Context())

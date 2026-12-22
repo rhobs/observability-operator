@@ -87,7 +87,7 @@ func sharedReconcileTestManager(t *testing.T, plugins ...*uiv1alpha1.UIPlugin) r
 		},
 	}).Build()
 	return resourceManager{k8sClient: c, k8sDynamicClient: sharedLoggingTestDynamicClient(), apiReader: c, scheme: scheme, logger: logr.Discard(), clusterVersion: "4.22.0",
-		pluginConf: UIPluginsConfiguration{ResourcesNamespace: "operator", Images: map[string]string{"ui-monitoring": "image", "ui-distributed-tracing": "tracing-image", "ui-troubleshooting-panel": "troubleshooting-image", "ui-logging": "logging-image", "korrel8r": "korrel8r-image", "perses": "perses", "health-analyzer": "health"}}}
+		pluginConf: UIPluginsConfiguration{ResourcesNamespace: "operator", Images: map[string]string{"ui-monitoring": "image", "korrel8r": "korrel8r-image", "perses": "perses", "health-analyzer": "health"}}}
 }
 
 // The fake API does not advance Deployment generation on spec changes. Retain

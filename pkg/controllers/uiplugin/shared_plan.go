@@ -12,7 +12,6 @@ import (
 
 type sharedPlan struct {
 	Signals []sharedSignal
-	Legacy  []*uiv1alpha1.UIPlugin
 	State   *sharedState
 	Errors  []error
 }
@@ -35,11 +34,10 @@ func (rm resourceManager) resolveSharedPlan(ctx context.Context, plugins []uiv1a
 		if !plugin.DeletionTimestamp.IsZero() {
 			continue
 		}
-		entry, err := lookupImageAndFeatures(plugin.Spec.Type, rm.clusterVersion)
-		if !routesToShared(plugin.Spec.Type, entry, err) {
-			plan.Legacy = append(plan.Legacy, plugin)
-			continue
+		if _, known := sharedSignals[plugin.Spec.Type]; !known {
+			continue // Deprecated or unknown types cannot contribute.
 		}
+		entry, err := lookupImageAndFeatures(plugin.Spec.Type, rm.clusterVersion)
 		signal := sharedSignal{Plugin: plugin}
 		if err == nil {
 			signal.Support = entry.SupportLevel
@@ -65,17 +63,6 @@ func (rm resourceManager) sharedPluginInfo(ctx context.Context, plugin *uiv1alph
 		return info, nil
 	}
 	return info, err
-}
-
-// Failed compatibility lookup must not make a shared CR look absent and permit
-// cleanup. Legacy compatibility errors remain with the legacy reconciliation.
-func routesToShared(pluginType uiv1alpha1.UIPluginType, entry CompatibilityEntry, lookupErr error) bool {
-	if lookupErr == nil {
-		return entry.SharedDeployment
-	}
-	return slices.ContainsFunc(compatibilityMatrix, func(entry CompatibilityEntry) bool {
-		return entry.PluginType == pluginType && entry.SharedDeployment
-	})
 }
 
 func (plan sharedPlan) errorFor(name string) error {

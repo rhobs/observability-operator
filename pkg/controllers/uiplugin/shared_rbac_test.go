@@ -20,7 +20,6 @@ func sharedRBACTestManager(t *testing.T) (resourceManager, *uiv1alpha1.UIPlugin,
 	tracing := sharedTestSignals(t)[2].Plugin
 	tracing.UID = "tracing-uid"
 	rm := sharedReconcileTestManager(t, reconcileTestMonitoring(sharedPluginName), tracing)
-	rm.pluginConf.Images["ui-distributed-tracing"] = "tracing-image"
 	finishSharedTestRollout(t, rm, tracing.Name)
 	plan, err := rm.planSharedReconciliation(t.Context())
 	assert.NilError(t, err)
@@ -159,9 +158,8 @@ func mutateSharedRBACCandidate(t *testing.T, rm resourceManager, role *rbacv1.Ro
 		role.OwnerReferences[0].Kind = "Other"
 	case "foreign group":
 		role.OwnerReferences[0].APIVersion = "foreign.io/v1"
-	case "legacy owner":
-		disableSharedSignalForTest(t, uiv1alpha1.TypeLogging)
-		legacy := &uiv1alpha1.UIPlugin{ObjectMeta: metav1.ObjectMeta{Name: "logging", UID: "logging-uid"}, Spec: uiv1alpha1.UIPluginSpec{Type: uiv1alpha1.TypeLogging}}
+	case "unsupported owner":
+		legacy := &uiv1alpha1.UIPlugin{ObjectMeta: metav1.ObjectMeta{Name: "logging", UID: "logging-uid"}, Spec: uiv1alpha1.UIPluginSpec{Type: "Unknown"}}
 		assert.NilError(t, rm.k8sClient.Create(t.Context(), legacy))
 		role.OwnerReferences[0].Name, role.OwnerReferences[0].UID = legacy.Name, legacy.UID
 	case "foreign UID":
@@ -174,7 +172,7 @@ func mutateSharedRBACCandidate(t *testing.T, rm resourceManager, role *rbacv1.Ro
 }
 
 func TestSharedRBACRejectsSpoofedCandidates(t *testing.T) {
-	for _, mode := range []string{"unowned", "controller", "block deletion", "foreign kind", "foreign group", "legacy owner", "foreign UID", "duplicate", "other operator"} {
+	for _, mode := range []string{"unowned", "controller", "block deletion", "foreign kind", "foreign group", "unsupported owner", "foreign UID", "duplicate", "other operator"} {
 		t.Run(mode, func(t *testing.T) {
 			rm, tracing, _ := sharedRBACTestManager(t)
 			role := seedRetiredSharedRole(t, rm)

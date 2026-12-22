@@ -19,10 +19,6 @@ import (
 // troubleshooting feature, so that contributor is its sole owner and configurator;
 // without it, an instance left by former shared users is removed.
 func (rm resourceManager) applySharedKorrel8r(ctx context.Context, plan *sharedPlan) error {
-	// A legacy TroubleshootingPanel controls its own per-CR instance.
-	if legacyRoutesTroubleshootingPanel(plan) {
-		return nil
-	}
 	namespace := rm.pluginConf.ResourcesNamespace
 	user, ok := sharedKorrel8rUser(plan.Signals)
 	if !ok {
@@ -77,12 +73,6 @@ func sharedUIPluginOwners(owners []metav1.OwnerReference) bool {
 	return len(owners) > 0 && !slices.ContainsFunc(owners, func(owner metav1.OwnerReference) bool {
 		return owner.Kind != "UIPlugin" || owner.APIVersion != uiv1alpha1.GroupVersion.String() ||
 			ptr.Deref(owner.Controller, false) || ptr.Deref(owner.BlockOwnerDeletion, false)
-	})
-}
-
-func legacyRoutesTroubleshootingPanel(plan *sharedPlan) bool {
-	return slices.ContainsFunc(plan.Legacy, func(plugin *uiv1alpha1.UIPlugin) bool {
-		return plugin.Spec.Type == uiv1alpha1.TypeTroubleshootingPanel
 	})
 }
 

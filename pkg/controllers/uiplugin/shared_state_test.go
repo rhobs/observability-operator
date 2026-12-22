@@ -286,7 +286,7 @@ func TestRenderSharedStateDeploymentWiring(t *testing.T) {
 	assert.Equal(t, configVolume, sharedConfigMapName)
 	assert.Equal(t, configMountPath, strings.TrimSuffix(strings.TrimPrefix(sharedPluginConfigArg, sharedPluginConfigFlag), "/config.yaml"))
 
-	service := newService(state.Info, "operator")
+	service := newMonitoringService(state.Info.Name, "operator")
 	assert.Equal(t, service.Name, sharedPluginName)
 	assert.Equal(t, servingCertSecret, service.Annotations["service.beta.openshift.io/serving-cert-secret-name"])
 	ports := map[string]int32{}

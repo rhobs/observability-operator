@@ -59,6 +59,13 @@ archived.
 - [ ] 8.8 Replace the temporary `ui-monitoring` pin with an official release that serves all four signals and the per-signal timeout schema, and validate each signal's configured timeout, explicit `0s` versus omission, and that omitting the top-level timeout disables the shared server timeout
 - [x] 8.9 Resolve the OpenShift 5.x CMO coexistence question and record the answer in `design.md` (both plugins stay installed; shared Redux scope recorded as a risk)
 
+## 9. Remove standalone UIPlugin frontends
+
+- [x] 9.1 Remove `SharedDeployment` and standalone frontend reconciliation. Verify that all four signals use one `ui-monitoring` Deployment and one ConsolePlugin, and that unsupported clusters leave the shared frontend untouched.
+- [x] 9.2 Preserve per-signal backends and upgrade cleanup while removing mixed-mode logic. Verify COO 1.6 cutover, obsolete registration and finalizer cleanup, and shared Korrel8r ownership.
+- [x] 9.3 Remove the standalone image overrides from the operator defaults and regenerate the ART bundle.
+- [x] 9.4 Run the full unit suite, UIPlugin API-server tests, Go lint, and strict OpenSpec validation.
+
 ## Workflow follow-up
 
 - Archive the change after it is merged, real-cluster validation is recorded, and the remaining validation tasks are complete or explicitly deferred.

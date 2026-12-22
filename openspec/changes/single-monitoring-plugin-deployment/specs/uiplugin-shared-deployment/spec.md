@@ -95,12 +95,10 @@ key.
 - **AND** the rest of the shared runtime state is still applied
 - **AND** console publication and obsolete-frontend retirement wait until the conflict is resolved, because the retained Deployment may not serve the current contributor set
 
-### Requirement: Shared eligibility is gated per signal
+### Requirement: One frontend for all supported signals
 
-Only signals marked for shared deployment in the compatibility matrix SHALL use the
-shared frontend. Every other signal SHALL keep its per-CR frontend, image and console
-registration. A signal that is configured for shared deployment SHALL NOT silently
-fall back to the legacy path when its compatibility or image lookup fails.
+Every supported signal SHALL use the shared frontend. The operator SHALL NOT
+require a standalone frontend image or fall back to a per-CR deployment.
 
 #### Scenario: Every GA signal is shared
 
@@ -108,18 +106,16 @@ fall back to the legacy path when its compatibility or image lookup fails.
 - **THEN** all of them contribute to the shared frontend, which runs the `ui-monitoring` image
 - **AND** none of them gets a per-CR frontend
 
-#### Scenario: Signal not marked for shared deployment
+#### Scenario: Unsupported cluster version
 
-- **WHEN** a signal's compatibility entry does not set `SharedDeployment`
-- **THEN** its CR keeps its per-CR Deployment, image and console registration
-- **AND** the shared contributors are unaffected
+- **WHEN** no signal supports the cluster version
+- **THEN** the operator leaves the shared frontend and its registration untouched
 
 #### Scenario: Shared signal cannot be resolved
 
-- **WHEN** a shared-enabled contributor's compatibility or image lookup fails
+- **WHEN** a contributor's compatibility lookup fails or the shared image is missing
 - **THEN** it is not treated as absent or legacy
 - **AND** the shared frontend is preserved and the failure is reported
-- **AND** other legacy signals still reconcile
 
 ### Requirement: Every active contributor owns the shared frontend
 
@@ -241,8 +237,8 @@ SHALL require exact owner identity with UID and resource-version guards.
 
 A valid empty plan SHALL trigger teardown only after re-reading the contributors from
 an uncached source. Teardown SHALL deregister console plugins before deleting shared
-and obsolete frontend objects, SHALL preserve resources while any live or
-legacy-routed contributor may still own them, and SHALL NOT run when the render
+and obsolete frontend objects, SHALL preserve resources while any live contributor
+may still own them, and SHALL NOT run when the render
 produced errors.
 
 #### Scenario: Last contributor disabled
@@ -256,11 +252,6 @@ produced errors.
 - **WHEN** re-listing finds a re-enabled, invalid or live contributor
 - **THEN** shared resources are retained
 - **AND** no console registration is removed
-
-#### Scenario: Legacy Monitoring still routed per-CR
-
-- **WHEN** an active Monitoring CR remains on the legacy path
-- **THEN** shared teardown is blocked because that CR may own the shared registration or workload names
 
 ### Requirement: Invalid renders preserve the last known good frontend
 
@@ -277,9 +268,8 @@ report the failure, and retry after the contributing input changes.
 ### Requirement: Reconciliation is list-all and failure-isolated
 
 Every reconcile SHALL derive the shared plan from all `UIPlugin` CRs rather than only
-the triggering CR, including events for a missing or deleting request. Shared and
-legacy reconciliation SHALL both run, and an error in one SHALL NOT prevent progress
-in the other.
+the triggering CR, including events for a missing or deleting request. A shared
+reconciliation error SHALL NOT prevent cleanup of an obsolete finalizer.
 
 #### Scenario: Event names an absent CR
 
@@ -287,10 +277,10 @@ in the other.
 - **THEN** the shared plan is still recomputed from the remaining CRs
 - **AND** teardown or cleanup can proceed
 
-#### Scenario: Shared failure with a healthy legacy signal
+#### Scenario: Shared failure during deletion
 
-- **WHEN** shared reconciliation fails while a legacy Tracing CR is healthy
-- **THEN** the legacy signal still reconciles and reports its own status
+- **WHEN** shared reconciliation fails while a deleting contributor has an obsolete finalizer
+- **THEN** the operator still attempts registration cleanup and finalizer removal for that CR
 - **AND** the shared error is returned for retry
 
 ### Requirement: Per-CR backends and one shared Korrel8r

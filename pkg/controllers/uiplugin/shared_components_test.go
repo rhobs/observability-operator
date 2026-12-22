@@ -68,7 +68,7 @@ func TestSharedFrontendPolicyCollisionBlocksWorkloads(t *testing.T) {
 	state, errs := renderSharedState(signals, "operator", "image")
 	assertNoErrors(t, errs)
 	c := newComponentRecordingClient(t)
-	policy := newPluginBackendNetworkPolicy(sharedPluginName, uiv1alpha1.TypeMonitoring, "operator")
+	policy := newPluginBackendNetworkPolicy("operator")
 	assert.NilError(t, c.Client.Create(t.Context(), policy))
 	components, err := sharedReconcilers(sharedFrontendObjects(*state), signals, sharedPluginName, c, nil)
 	assert.NilError(t, err)
@@ -162,15 +162,11 @@ func TestFrontendBackendResourceBoundary(t *testing.T) {
 				HealthAnalyzerImage: "health", PersesImage: "perses", Korrel8rImage: "korrel8r",
 				ClusterRoles: []*rbacv1.ClusterRole{loggingClusterRole("application")},
 			}
-			front := newComponentRecordingClient(t)
-			reconcileComponents(t, front, pluginFrontendReconcilers(plugin, info, front))
 			back := newComponentRecordingClient(t)
-			reconcileComponents(t, back, pluginBackendReconcilers(plugin, info, logr.Discard(), back))
+			reconcileComponents(t, back, sharedBackendReconcilers(plugin, info, logr.Discard(), back))
 			for _, object := range append(back.applied, back.deleted...) {
-				assert.Assert(t, !slices.Contains(front.appliedKeys(), componentKey(object)), "backend touched frontend resource %s", componentKey(object))
+				assert.Assert(t, object.GetKind() != "ConsolePlugin" && object.GetName() != plugin.Name, "backend touched frontend resource %s", componentKey(object))
 			}
-			assert.Assert(t, slices.Contains(front.appliedKeys(), "Deployment/operator/custom"))
-			assert.Assert(t, slices.Contains(front.appliedKeys(), "NetworkPolicy/operator/custom-network-policy"))
 			tenantRole := "ClusterRole//cluster-logging-application-view"
 			assert.Equal(t, slices.Contains(back.appliedKeys(), tenantRole), pluginType == uiv1alpha1.TypeLogging)
 			if pluginType == uiv1alpha1.TypeMonitoring {
@@ -187,7 +183,7 @@ func TestDisabledMonitoringBackendsOnlyDeleteBackendResources(t *testing.T) {
 	plugin.Spec.Monitoring = &uiv1alpha1.MonitoringConfig{}
 	info := UIPluginInfo{Name: plugin.Name, ResourceNamespace: "operator", AreMonitoringFeatsDisabled: true}
 	c := newComponentRecordingClient(t)
-	reconcileComponents(t, c, pluginBackendReconcilers(plugin, info, logr.Discard(), c))
+	reconcileComponents(t, c, sharedBackendReconcilers(plugin, info, logr.Discard(), c))
 	assert.Equal(t, len(c.applied), 0)
 	assert.Assert(t, len(c.deleted) > 0)
 	for _, object := range c.deleted {

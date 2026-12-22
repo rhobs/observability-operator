@@ -24,9 +24,9 @@ func korrel8rTestSignals(t *testing.T) (sharedSignal, sharedSignal) {
 	return logging, troubleshooting
 }
 
-func applyKorrel8r(t *testing.T, rm resourceManager, signals []sharedSignal, legacy ...*uiv1alpha1.UIPlugin) error {
+func applyKorrel8r(t *testing.T, rm resourceManager, signals []sharedSignal) error {
 	t.Helper()
-	return rm.applySharedKorrel8r(t.Context(), &sharedPlan{Signals: signals, Legacy: legacy})
+	return rm.applySharedKorrel8r(t.Context(), &sharedPlan{Signals: signals})
 }
 
 func getKorrel8rDeployment(t *testing.T, rm resourceManager) *appsv1.Deployment {
@@ -94,50 +94,24 @@ func TestSharedKorrel8rIsRemovedWithoutATroubleshootingPanel(t *testing.T) {
 func TestSharedKorrel8rRemovalKeepsUnsharedInstances(t *testing.T) {
 	logging, troubleshooting := korrel8rTestSignals(t)
 	rm := sharedReconcileTestManager(t)
-	components := pluginBackendReconcilers(troubleshooting.Plugin, *troubleshooting.Info, rm.logger, rm.apiReader)
-	assert.NilError(t, rm.applyComponents(t.Context(), components))
-
-	assert.NilError(t, applyKorrel8r(t, rm, []sharedSignal{logging}))
-	// A per-CR controller owner is the legacy path's (and GC's) to resolve.
-	assert.Assert(t, metav1.GetControllerOf(getKorrel8rDeployment(t, rm)) != nil)
+	deployment := newKorrel8rDeployment(korrel8rName, "operator", *troubleshooting.Info)
+	deployment.OwnerReferences = []metav1.OwnerReference{*metav1.NewControllerRef(troubleshooting.Plugin, uiv1alpha1.GroupVersion.WithKind("UIPlugin"))}
+	assert.NilError(t, rm.k8sClient.Create(t.Context(), deployment), "seed controller-owned Korrel8r from COO 1.6")
+	assert.NilError(t, applyKorrel8r(t, rm, []sharedSignal{logging}), "withdraw shared Korrel8r")
+	assert.Assert(t, metav1.IsControlledBy(getKorrel8rDeployment(t, rm), troubleshooting.Plugin), "leave a legacy controller's object for GC")
 }
 
 func TestSharedKorrel8rRequiresATroubleshootingPanelContributor(t *testing.T) {
-	logging, troubleshooting := korrel8rTestSignals(t)
-	for _, tc := range []struct {
-		name    string
-		signals []sharedSignal
-		legacy  []*uiv1alpha1.UIPlugin
-	}{
-		{name: "logging only", signals: []sharedSignal{logging}},
-		{name: "legacy troubleshooting panel", signals: []sharedSignal{troubleshooting, logging}, legacy: []*uiv1alpha1.UIPlugin{troubleshooting.Plugin}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			rm := sharedReconcileTestManager(t)
-			assert.NilError(t, applyKorrel8r(t, rm, tc.signals, tc.legacy...))
-			err := rm.apiReader.Get(t.Context(), client.ObjectKey{Namespace: "operator", Name: korrel8rName}, &appsv1.Deployment{})
-			assert.Assert(t, err != nil, "the shared path must not create a Korrel8r it cannot configure")
-		})
-	}
-}
-
-func TestLegacyTroubleshootingPanelStillControlsItsOwnKorrel8r(t *testing.T) {
-	_, troubleshooting := korrel8rTestSignals(t)
+	logging, _ := korrel8rTestSignals(t)
 	rm := sharedReconcileTestManager(t)
-	components := pluginBackendReconcilers(troubleshooting.Plugin, *troubleshooting.Info, rm.logger, rm.apiReader)
-	assert.NilError(t, rm.applyComponents(t.Context(), components))
-	deployment := getKorrel8rDeployment(t, rm)
-	assert.Equal(t, deployment.Spec.Template.Spec.ServiceAccountName, troubleshooting.Info.Name+serviceAccountSuffix)
-	controller := metav1.GetControllerOf(deployment)
-	assert.Assert(t, controller != nil)
-	assert.Equal(t, controller.UID, troubleshooting.Plugin.UID)
+	assert.NilError(t, applyKorrel8r(t, rm, []sharedSignal{logging}), "reconcile Logging alone")
+	assertKorrel8rAbsent(t, rm)
 }
 
 func TestLiveSharedTroubleshootingPanelReconcilesOneKorrel8r(t *testing.T) {
 	monitoring := reconcileTestMonitoring("monitoring")
 	troubleshooting := cleanupTestSignalPlugin("troubleshooting-panel", uiv1alpha1.TypeTroubleshootingPanel)
 	rm := sharedReconcileTestManager(t, monitoring, troubleshooting)
-	rm.pluginConf.Images["ui-troubleshooting-panel"] = "troubleshooting-image"
 	rm.pluginConf.Images["korrel8r"] = "korrel8r-image"
 	plan, err := rm.planSharedReconciliation(t.Context())
 	assert.NilError(t, err)

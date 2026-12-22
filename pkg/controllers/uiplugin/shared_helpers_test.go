@@ -16,21 +16,8 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
-	uiv1alpha1 "github.com/rhobs/observability-operator/pkg/apis/uiplugin/v1alpha1"
 	"github.com/rhobs/observability-operator/pkg/reconciler"
 )
-
-func disableSharedSignalForTest(t *testing.T, pluginTypes ...uiv1alpha1.UIPluginType) {
-	t.Helper()
-	original := compatibilityMatrix
-	compatibilityMatrix = slices.Clone(original)
-	t.Cleanup(func() { compatibilityMatrix = original })
-	for i := range compatibilityMatrix {
-		if slices.Contains(pluginTypes, compatibilityMatrix[i].PluginType) {
-			compatibilityMatrix[i].SharedDeployment = false
-		}
-	}
-}
 
 type componentRecordingClient struct {
 	client.Client

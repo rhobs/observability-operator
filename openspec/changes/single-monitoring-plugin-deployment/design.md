@@ -32,8 +32,6 @@ approach:
 
 - One shared frontend for every effective contributor, with deterministic merging
   of features, config, proxies, placement and RBAC.
-- Per-signal migration controlled by one explicit matrix flag, so a signal can
-  stay on the legacy path without affecting shared contributors.
 - Safe cutover: no console window without a plugin, no deletion of backend or
   desired shared identities, no ownership adoption based on names or labels.
 - Shared status on every contributor that explains both successful convergence and
@@ -44,7 +42,6 @@ approach:
 **Non-Goals:**
 
 - Changing the `UIPlugin` API, CRD schema or admission validation.
-- Removing the legacy per-CR path in this change.
 - Automating rollback to an older COO version.
 - Replacing per-CR backends with shared ones, except Korrel8r, which is one
   workload by nature.
@@ -78,12 +75,12 @@ Render outcomes are part of the contract:
 
 ### Derive the plan from all CRs on every event
 
-When the cluster version has a shared-enabled matrix entry, each reconcile lists
+On a supported cluster version, each reconcile lists
 all `UIPlugin` CRs through the uncached reader, even for a deleted request. The
-requested CR's legacy path runs independently; errors are joined after both paths.
+requested CR's upgrade cleanup runs even if shared reconciliation fails.
 
 - Rationale: a deleted CR must still trigger ownership recomputation and teardown,
-  and a shared failure must not starve legacy signals.
+  and a shared failure must not leave a deleting CR stuck on an obsolete finalizer.
 - Alternative: per-contributor watches with incremental state; rejected because
   the source of truth would be split across caches and restarts.
 
@@ -149,8 +146,7 @@ registration no longer serves an active contributor and can be retired.
 
 A valid empty plan triggers teardown only after a fresh uncached plan confirms no
 effective contributor. Every candidate is read and ownership-checked before any
-console deregistration. A legacy-routed Monitoring CR blocks teardown because it
-may own the shared registration or workload names. Invalid renders never trigger
+console deregistration. Invalid renders never trigger
 teardown.
 
 - Rationale: a cached empty list can race a re-created CR; a stale empty plan must
@@ -179,8 +175,7 @@ TroubleshootingPanel contributor alone, running as `monitoring-sa`. Logging's
 legacy `korrel8r` proxy is not carried into the shared frontend. Without that
 contributor, the operator deletes Korrel8r objects owned only by UIPlugins as
 shared owners, under the exact live owner set, instead of waiting for garbage
-collection. A legacy-routed TroubleshootingPanel keeps its per-CR controller
-ownership and the shared path stays out.
+collection. Removal does not touch a controller-owned instance from a previous release.
 
 - Rationale: `monitoring-sa` carries the rebound Korrel8r view, cluster-monitoring
   and Alertmanager permissions only while the TroubleshootingPanel contributes
@@ -203,19 +198,12 @@ available while a newly requested DistributedTracing signal is not yet served.
 - Alternative: compute status independently per CR; rejected because divergent
   observations are the failure mode being fixed.
 
-### Explicit matrix opt-in
+### Compatibility is independent of deployment mode
 
-`CompatibilityEntry.SharedDeployment` is explicit rather than inferred from the
-image key. All four GA signals are enabled; the entries keep their per-CR image
-keys for the legacy path, while shared signals always run the `ui-monitoring`
-image.
-If no entry for the cluster version enables sharing, the controller runs only the
-legacy path. An all-off matrix is not an empty contributor set: it must not
-deregister the plugin or tear down shared resources. It is not a rollback procedure.
-
-- Rationale: Monitoring used the merged image before shared support existed, and
-  image-name inference would migrate signals accidentally.
-- Alternative: infer from image; rejected.
+All supported signals contribute to the same `ui-monitoring` frontend. The matrix
+records cluster-version support, support level and features, not an image or
+deployment mode. If no entry supports the cluster version, do not reconcile or
+tear down the shared frontend.
 
 ### Runtime configuration follows the merged plugin contract
 
@@ -327,7 +315,7 @@ troubleshootingPanel:
 
 ## Migration Plan
 
-1. Ship with all four GA signals shared-enabled and a `ui-monitoring` image that
+1. Ship with all four GA signals on the shared frontend and a `ui-monitoring` image that
    serves them (temporarily the pinned consolidated build).
 2. On a throwaway OpenShift cluster, run
    `docs/design/single-monitoring-plugin-validation-runbook.md`: fresh install,

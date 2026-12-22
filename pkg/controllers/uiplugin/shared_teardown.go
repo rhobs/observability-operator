@@ -25,7 +25,7 @@ func (rm resourceManager) reconcileEmptySharedPlan(ctx context.Context, plan *sh
 
 func (rm resourceManager) teardownSharedFrontend(ctx context.Context) error {
 	plan, err := rm.liveSharedTeardownPlan(ctx)
-	if err != nil || plan == nil {
+	if err != nil {
 		return err
 	}
 	components, err := rm.sharedFrontendDeleters(ctx, plan)
@@ -63,7 +63,7 @@ func (rm resourceManager) checkTeardownSnapshot(ctx context.Context, plan *share
 	if err != nil {
 		return err
 	}
-	if fresh == nil || !maps.Equal(sharedPlanVersions(plan), sharedPlanVersions(fresh)) {
+	if !maps.Equal(sharedPlanVersions(plan), sharedPlanVersions(fresh)) {
 		return errors.New("shared teardown blocked by a changed contributor snapshot")
 	}
 	return nil
@@ -77,13 +77,6 @@ func (rm resourceManager) liveSharedTeardownPlan(ctx context.Context) (*sharedPl
 	}
 	if plan.State != nil || len(plan.Errors) != 0 {
 		return nil, errors.Join(errors.New("shared teardown requires a valid empty live plan; replan shared contributors"), errors.Join(plan.Errors...))
-	}
-	// A legacy Monitoring CR registers the shared console name and may own the
-	// shared workload names, so its frontend lifecycle stays with that path.
-	for _, plugin := range plan.Legacy {
-		if plugin.Spec.Type == uiv1alpha1.TypeMonitoring {
-			return nil, nil
-		}
 	}
 	return plan, nil
 }

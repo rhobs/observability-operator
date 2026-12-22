@@ -133,16 +133,32 @@ func templateFeatures(template *corev1.PodTemplateSpec, desiredHash string) map[
 }
 
 func (rm resourceManager) updateSharedStatus(ctx context.Context, plugin *uiv1alpha1.UIPlugin, observation sharedObservation) error {
+	return rm.updateConditions(ctx, plugin, sharedConditions(plugin.Generation, observation))
+}
+
+func (rm resourceManager) reportUnsupportedPlugin(ctx context.Context, plugin *uiv1alpha1.UIPlugin, cause error) error {
+	conditions := sharedConditions(plugin.Generation, sharedObservation{Error: cause})
+	// There is no pending rollout that could make an unsupported plugin available.
+	for i := range conditions {
+		if conditions[i].Type == string(uiv1alpha1.AvailableCondition) {
+			conditions[i].Reason = FailedToReconcileReason
+			conditions[i].Message = cause.Error()
+		}
+	}
+	return rm.updateConditions(ctx, plugin, conditions)
+}
+
+func (rm resourceManager) updateConditions(ctx context.Context, plugin *uiv1alpha1.UIPlugin, conditions []metav1.Condition) error {
 	desired := plugin.DeepCopy()
 	changed := false
-	for _, condition := range sharedConditions(plugin.Generation, observation) {
+	for _, condition := range conditions {
 		changed = meta.SetStatusCondition(&desired.Status.Conditions, condition) || changed
 	}
 	if !changed {
 		return nil
 	}
 	if err := rm.k8sClient.Status().Update(ctx, desired); err != nil {
-		return fmt.Errorf("update shared UIPlugin %s status: %w", plugin.Name, err)
+		return fmt.Errorf("update UIPlugin %s status: %w", plugin.Name, err)
 	}
 	return nil
 }

@@ -27,13 +27,8 @@ type CompatibilityEntry struct {
 	MinClusterVersion string
 	// Maximal OpenShift version supporting this plugin (exclusive).
 	MaxClusterVersion string
-	ImageKey          string
-	// SharedDeployment routes this signal through the aggregated frontend.
-	// It is explicit rather than inferred from ImageKey: Monitoring used the
-	// ui-monitoring image before shared-deployment support existed.
-	SharedDeployment bool
-	SupportLevel     SupportLevel
-	Features         []string
+	SupportLevel      SupportLevel
+	Features          []string
 }
 
 type ListFunction func(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error
@@ -43,8 +38,6 @@ var compatibilityMatrix = []CompatibilityEntry{
 		PluginType:        uiv1alpha1.TypeTroubleshootingPanel,
 		MinClusterVersion: "v4.22",
 		MaxClusterVersion: "",
-		ImageKey:          "ui-troubleshooting-panel",
-		SharedDeployment:  true,
 		SupportLevel:      GeneralAvailability,
 		Features:          []string{},
 	},
@@ -52,8 +45,6 @@ var compatibilityMatrix = []CompatibilityEntry{
 		PluginType:        uiv1alpha1.TypeDistributedTracing,
 		MinClusterVersion: "v4.22",
 		MaxClusterVersion: "",
-		ImageKey:          "ui-distributed-tracing",
-		SharedDeployment:  true,
 		SupportLevel:      GeneralAvailability,
 		Features:          []string{},
 	},
@@ -61,8 +52,6 @@ var compatibilityMatrix = []CompatibilityEntry{
 		PluginType:        uiv1alpha1.TypeLogging,
 		MinClusterVersion: "v4.22",
 		MaxClusterVersion: "",
-		ImageKey:          "ui-logging",
-		SharedDeployment:  true,
 		SupportLevel:      GeneralAvailability,
 		Features:          []string{},
 	},
@@ -70,8 +59,6 @@ var compatibilityMatrix = []CompatibilityEntry{
 		PluginType:        uiv1alpha1.TypeMonitoring,
 		MinClusterVersion: "v4.22",
 		MaxClusterVersion: "",
-		ImageKey:          "ui-monitoring",
-		SharedDeployment:  true,
 		SupportLevel:      GeneralAvailability,
 		// feature flags for monitoring are dynamically injected
 		// based on the cluster version and and UIPlugin CR configurations
@@ -83,8 +70,8 @@ var compatibilityMatrix = []CompatibilityEntry{
 // frontend on this cluster version.
 func sharedDeploymentEnabled(clusterVersion string) bool {
 	return slices.ContainsFunc(compatibilityMatrix, func(entry CompatibilityEntry) bool {
-		matched, err := lookupImageAndFeatures(entry.PluginType, clusterVersion)
-		return err == nil && matched.SharedDeployment
+		_, err := lookupImageAndFeatures(entry.PluginType, clusterVersion)
+		return err == nil
 	})
 }
 
@@ -103,25 +90,23 @@ func lookupImageAndFeatures(pluginType uiv1alpha1.UIPluginType, clusterVersion s
 			continue
 		}
 
-		matchedVersion, err := compareClusterVersion(entry, clusterVersion, pluginType)
-
-		if err == nil {
-			return matchedVersion, nil
+		if compareClusterVersion(entry, clusterVersion) {
+			return entry, nil
 		}
 	}
-	return CompatibilityEntry{}, fmt.Errorf("plugin %q: no compatible image found for cluster version %q", pluginType, clusterVersion)
+	return CompatibilityEntry{}, fmt.Errorf("feature %q is not supported on cluster version %q", pluginType, clusterVersion)
 }
 
-func compareClusterVersion(entry CompatibilityEntry, clusterVersion string, pluginType uiv1alpha1.UIPluginType) (CompatibilityEntry, error) {
+func compareClusterVersion(entry CompatibilityEntry, clusterVersion string) bool {
 	canonicalMinClusterVersion := fmt.Sprintf("%s-0", semver.Canonical(entry.MinClusterVersion))
 	canonicalMaxClusterVersion := fmt.Sprintf("%s-0", semver.Canonical(entry.MaxClusterVersion))
 
 	if entry.MaxClusterVersion == "" && semver.Compare(clusterVersion, canonicalMinClusterVersion) >= 0 {
-		return entry, nil
+		return true
 	}
 
 	if semver.Compare(clusterVersion, canonicalMinClusterVersion) >= 0 && semver.Compare(clusterVersion, canonicalMaxClusterVersion) < 0 {
-		return entry, nil
+		return true
 	}
-	return CompatibilityEntry{}, fmt.Errorf("plugin %q: no compatible image found for cluster version %q", pluginType, clusterVersion)
+	return false
 }

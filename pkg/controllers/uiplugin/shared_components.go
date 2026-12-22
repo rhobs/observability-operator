@@ -3,7 +3,6 @@ package uiplugin
 import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	uiv1alpha1 "github.com/rhobs/observability-operator/pkg/apis/uiplugin/v1alpha1"
 	"github.com/rhobs/observability-operator/pkg/reconciler"
 )
 
@@ -27,12 +26,12 @@ func sharedFrontendObjects(state sharedState) []client.Object {
 	namespace := info.ResourceNamespace
 	// Monitoring's policy covers the frontend and both ACM proxy listeners,
 	// including when Monitoring joins an already-running shared frontend.
-	policy := newPluginBackendNetworkPolicy(info.Name, uiv1alpha1.TypeMonitoring, namespace)
+	policy := newPluginBackendNetworkPolicy(namespace)
 	policy.Labels = componentLabels(info.Name)
 	objects := []client.Object{
 		policy,
 		newServiceAccount(info.Name, namespace),
-		newService(info, namespace),
+		newMonitoringService(info.Name, namespace),
 		newConsolePlugin(info, namespace),
 	}
 	if info.ConfigMap != nil {

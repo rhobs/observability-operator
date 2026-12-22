@@ -9,13 +9,12 @@ import (
 )
 
 type backendFeatures struct {
-	korrel8r       bool
 	healthAnalyzer bool
 	perses         bool
 }
 
 func pluginBackendFeatures(plugin *uiv1alpha1.UIPlugin, info UIPluginInfo) backendFeatures {
-	features := backendFeatures{korrel8r: korrel8rRequired(plugin, info)}
+	var features backendFeatures
 	config := plugin.Spec.Monitoring
 	if plugin.Spec.Type != uiv1alpha1.TypeMonitoring || config == nil {
 		return features
@@ -32,24 +31,6 @@ func pluginBackendFeatures(plugin *uiv1alpha1.UIPlugin, info UIPluginInfo) backe
 // exist. Only TroubleshootingPanel configures it.
 func korrel8rRequired(plugin *uiv1alpha1.UIPlugin, info UIPluginInfo) bool {
 	return plugin.Spec.Type == uiv1alpha1.TypeTroubleshootingPanel && info.Korrel8rImage != ""
-}
-
-// pluginBackendReconcilers assembles the backends owned by a single plugin.
-// Korrel8r's policy precedes the workload it selects.
-func pluginBackendReconcilers(plugin *uiv1alpha1.UIPlugin, info UIPluginInfo, logger logr.Logger, apiReader client.Reader) []reconciler.Reconciler {
-	features := pluginBackendFeatures(plugin, info)
-	if plugin.Spec.Type == uiv1alpha1.TypeTroubleshootingPanel {
-		components := []reconciler.Reconciler{
-			// A disabled optional updater deletes the policy, so the legacy path
-			// reconciles it even when Korrel8r is disabled.
-			reconciler.NewOptionalNetworkPolicyUpdater(newKorrel8rNetworkPolicy(info.ResourceNamespace), plugin, apiReader, features.korrel8r),
-		}
-		if features.korrel8r {
-			components = append(components, korrel8rComponentReconcilers(plugin, info)...)
-		}
-		return components
-	}
-	return backendReconcilers(plugin, info, logger, apiReader, features)
 }
 
 // sharedBackendReconcilers assembles the backends for the shared path. Korrel8r
@@ -72,14 +53,6 @@ func backendReconcilers(plugin *uiv1alpha1.UIPlugin, info UIPluginInfo, logger l
 	case uiv1alpha1.TypeMonitoring:
 		components = append(components, healthAnalyzerComponentReconcilers(plugin, info, features.healthAnalyzer)...)
 		components = append(components, persesComponentReconcilers(plugin, info, logger, features.perses)...)
-	}
-	return components
-}
-
-func korrel8rComponentReconcilers(plugin *uiv1alpha1.UIPlugin, info UIPluginInfo) []reconciler.Reconciler {
-	components := make([]reconciler.Reconciler, 0, 3)
-	for _, object := range korrel8rBackendObjects(info.ResourceNamespace, info) {
-		components = append(components, reconciler.NewUpdater(object, plugin))
 	}
 	return components
 }
