@@ -225,7 +225,7 @@ func tryOpenShift(ctx context.Context, newOpenShiftClient clientFunc, openShiftE
 		return openShiftData{}, false, err
 	}
 
-	setupLog.Info("fetched TLS profile", "minVersion", data.TLSProfile.MinTLSVersion, "ciphers", data.TLSProfile.Ciphers)
+	setupLog.Info("fetched TLS profile", "minVersion", data.TLSProfile.MinTLSVersion, "ciphers", data.TLSProfile.Ciphers, "groups", data.TLSProfile.Groups)
 	clusterVersion := &configv1.ClusterVersion{}
 	if err := c.Get(ctx, client.ObjectKey{Name: "version"}, clusterVersion); err != nil {
 		return openShiftData{}, false, fmt.Errorf("failed to fetch cluster version: %w", err)
