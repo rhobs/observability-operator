@@ -9,13 +9,92 @@ resources:
 - ../operator
 - ../scorecard
 - ../samples
+- user-roles.yaml
 
 images:
 - name: observability-operator
   newName: observability-operator
   newTag: 1.6.0
 
+# Controllers patch finalizers even on cross-namespace resources.
+# COO also updates Thanos ServiceMonitors with user-added namespace selectors.
+# Status subresource writes need no additional grant. COO also creates
+# children and deletes optional Alertmanager and Perses resources.
+# The policy probe relies on COO lacking virtual monitoringstacks create.
+# Server-side apply uses a named PATCH (including the create check).
+# Changing the owner reference on upgrades also requires delete permission.
+# Mark the standalone user roles for administrators to inventory on uninstall.
 patches:
+- patch: |-
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: ClusterRole
+    metadata:
+      name: NOT-USED-BECAUSE-TARGET-IS-SPECIFIED
+      labels:
+        observability.openshift.io/bundled-user-role: "true"
+  target:
+    group: rbac.authorization.k8s.io
+    kind: ClusterRole
+    name: (coo-.*-(editor|viewer)|perses(dashboard|datasource|globaldatasource)-(editor|viewer)-role)
+- patch: |-
+    - op: add
+      path: /spec/template/spec/containers/0/args/-
+      value: --authorize-cr-writes
+    - op: replace
+      path: /spec/template/spec/containers/0/readinessProbe/httpGet/path
+      value: /readyz
+  target:
+    kind: Deployment
+    name: observability-operator
+- patch: |-
+    - op: add
+      path: /rules/-
+      value:
+        apiGroups: [admissionregistration.k8s.io]
+        resources: [validatingadmissionpolicies, validatingadmissionpolicybindings, validatingwebhookconfigurations]
+        resourceNames: [authorize-cr-writes.observability.openshift.io]
+        verbs: [create, delete, get, list, watch, patch]
+    - op: add
+      path: /rules/-
+      value:
+        apiGroups: [authorization.observability.openshift.io]
+        resources: [monitoringstacks, monitoringstacks/crossnamespace, monitoringstacks/clusterrolebindings, observabilityinstallers, servicemonitors/crossnamespace]
+        verbs: [update]
+    - op: add
+      path: /rules/-
+      value:
+        apiGroups: [authorization.observability.openshift.io]
+        resources: [alertmanagers, alertmanagers/crossnamespace, prometheuses, prometheuses/crossnamespace, servicemonitors, perses, persesdashboards, persesdatasources]
+        verbs: [create, update]
+    - op: add
+      path: /rules/-
+      value:
+        apiGroups: [authorization.observability.openshift.io]
+        resources: [alertmanagers, alertmanagers/crossnamespace, perses, persesdashboards, persesdatasources]
+        verbs: [delete]
+  target:
+    kind: ClusterRole
+    name: observability-operator
+- patch: |-
+    - op: add
+      path: /rules/-
+      value:
+        apiGroups: [authorization.observability.openshift.io]
+        resources: [perses]
+        verbs: [update]
+  target:
+    kind: ClusterRole
+    name: perses-operator
+- patch: |-
+    - op: add
+      path: /rules/-
+      value:
+        apiGroups: [authorization.observability.openshift.io]
+        resources: [alertmanagers, alertmanagers/crossnamespace, prometheuses, prometheuses/crossnamespace, prometheusagents, prometheusagents/crossnamespace, thanosrulers, thanosrulers/crossnamespace]
+        verbs: [update]
+  target:
+    kind: ClusterRole
+    name: obo-prometheus-operator
 - patch: |-
     apiVersion: apps/v1
     kind: Deployment

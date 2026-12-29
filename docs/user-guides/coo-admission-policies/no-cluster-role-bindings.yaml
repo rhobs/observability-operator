@@ -1,0 +1,30 @@
+# Optional stricter policy for all stacks, including local stacks. Migrate
+# existing stacks and provision discovery RoleBindings before enforcement.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: coo-no-cluster-role-bindings
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    matchPolicy: Exact
+    resourceRules:
+    - apiGroups: [monitoring.rhobs]
+      apiVersions: ["*"]
+      operations: [CREATE, UPDATE]
+      resources: [monitoringstacks]
+      scope: Namespaced
+  validations:
+  - expression: >-
+      has(object.spec) && has(object.spec.createClusterRoleBindings) &&
+      object.spec.createClusterRoleBindings == 'NoClusterRoleBindings'
+    reason: Forbidden
+    message: Set MonitoringStack.spec.createClusterRoleBindings to NoClusterRoleBindings.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: coo-no-cluster-role-bindings
+spec:
+  policyName: coo-no-cluster-role-bindings
+  validationActions: [Audit]

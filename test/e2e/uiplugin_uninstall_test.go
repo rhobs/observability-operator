@@ -9,10 +9,12 @@ import (
 
 	olmv1alpha1 "github.com/operator-framework/api/pkg/operators/v1alpha1"
 	"gotest.tools/v3/assert"
+	admissionv1 "k8s.io/api/admissionregistration/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -154,6 +156,15 @@ func TestUIPluginUninstallCleanup(t *testing.T) {
 
 	t.Log("Waiting for operator deployment to be removed...")
 	assertResourceGone(t, "observability-operator", ns, &appsv1.Deployment{}, 5*time.Minute)
+	// Orphaned admission resources would prevent writes after uninstall.
+	assertResourceGone(t, authorizationName, "", &admissionv1.ValidatingWebhookConfiguration{}, 5*time.Minute)
+	for _, obj := range []client.Object{&admissionv1.ValidatingAdmissionPolicyBinding{}, &admissionv1.ValidatingAdmissionPolicy{}} {
+		if _, err := f.K8sClient.IsObjectNamespaced(obj); meta.IsNoMatchError(err) {
+			continue
+		}
+		assertResourceGone(t, authorizationName, "", obj, 5*time.Minute)
+	}
+	assertResourceGone(t, authorizationService, ns, &corev1.Service{}, 5*time.Minute)
 
 	// --- Phase 3: Delete UIPlugin CR (admin cleanup step) ---
 	// Per OLM docs, the admin is responsible for deleting CRs after uninstall.

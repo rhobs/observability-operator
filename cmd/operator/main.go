@@ -86,12 +86,13 @@ var setupLog logr.Logger
 
 func main() {
 	var (
-		namespace        string
-		metricsAddr      string
-		healthProbeAddr  string
-		openShiftEnabled bool
-		otelCSVName      string
-		tempoCSVName     string
+		namespace         string
+		metricsAddr       string
+		healthProbeAddr   string
+		authorizeCRWrites bool
+		openShiftEnabled  bool
+		otelCSVName       string
+		tempoCSVName      string
 	)
 	setupLog = ctrl.Log.WithName("setup")
 	images := k8sflag.NewMapStringString(new(map[string]string))
@@ -99,6 +100,7 @@ func main() {
 	flag.StringVar(&namespace, "namespace", "default", "The namespace in which the operator runs")
 	flag.StringVar(&metricsAddr, "metrics-bind-address", ":8080", "The address the metric endpoint binds to.")
 	flag.StringVar(&healthProbeAddr, "health-probe-bind-address", ":8081", "The address the health probe endpoint binds to.")
+	flag.BoolVar(&authorizeCRWrites, "authorize-cr-writes", false, "Authorize custom resource writes using a validating admission policy on Kubernetes 1.30+ or a service-ca webhook on older OpenShift clusters.")
 	flag.Var(images, "images", fmt.Sprintf("Full images refs to use for containers managed by the operator. E.g thanos=quay.io/thanos/thanos:v0.33.0. Images used are %v", imagesUsed()))
 	flag.BoolVar(&openShiftEnabled, "openshift.enabled", false, "Enable OpenShift specific features such as Console Plugins. If unset, this is auto-detected from the cluster.")
 	flag.StringVar(&otelCSVName, "opentelemetry-csv", "", "OpenTelemetry Operator starting CSV name. This can be used to install a specific OpenTelemetry Operator version. Empty string means the latest version will be installed.")
@@ -166,6 +168,7 @@ func main() {
 		ctx,
 		operator.NewOperatorConfiguration(
 			operator.WithNamespace(namespace),
+			operator.WithAdmissionProbeNamespace(os.Getenv("COO_ADMISSION_PROBE_NAMESPACE")),
 			operator.WithMetricsAddr(metricsAddr),
 			operator.WithHealthProbeAddr(healthProbeAddr),
 			operator.WithPrometheusImage(imgMap["prometheus"]),
@@ -179,6 +182,7 @@ func main() {
 				TempoCSV:         tempoCSVName,
 			}),
 			operator.WithFeatureGates(operator.FeatureGates{
+				AuthorizeCRWrites: authorizeCRWrites,
 				OpenShift: operator.OpenShiftFeatureGates{
 					Enabled: openShiftEnabled,
 					Version: data.Version,

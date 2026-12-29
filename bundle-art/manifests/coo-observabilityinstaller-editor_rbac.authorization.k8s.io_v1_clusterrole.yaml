@@ -1,0 +1,26 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  creationTimestamp: null
+  labels:
+    observability.openshift.io/bundled-user-role: "true"
+  name: coo-observabilityinstaller-editor
+rules:
+- apiGroups:
+  - observability.openshift.io
+  resources:
+  - observabilityinstallers
+  verbs:
+  - get
+  - list
+  - watch
+  - create
+  - update
+  - patch
+- apiGroups:
+  - authorization.observability.openshift.io
+  resources:
+  - observabilityinstallers
+  verbs:
+  - create
+  - update

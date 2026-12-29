@@ -28,3 +28,11 @@ rules:
       - persesdatasources/status
     verbs:
       - get
+  - apiGroups:
+      - authorization.observability.openshift.io
+    resources:
+      - persesdatasources
+    verbs:
+      - create
+      - delete
+      - update

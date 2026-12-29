@@ -7,14 +7,17 @@
 This example deploys a MonitoringStack in the `federate-cmo` namespace and ingests
 only a selected set of metrics from the in-cluster Prometheus stack.
 
+Use a [dedicated namespace](cr-authorization.md#optional-site-policies) and
+restrict workload and scrape configuration writes to trusted identities.
+
 ## Steps
 
-Assuming that the Observability Operator is installed, follow the steps below to create a
-MonitoringStack that uses the in-cluster Prometheus `/federate` endpoint to
-scrape selected metrics.
+With the Observability Operator installed, a cluster administrator creates
+the namespace, stack and bindings. The configuration writer (here, the existing
+`automation:monitoring-deployer` ServiceAccount) applies the ServiceMonitor.
 
-**NOTE:** All examples used in this guide can be found under the [manifests
-directory](federation/manifests)
+The [manifests directory](federation/manifests) contains the stack and
+the ServiceMonitor that references a managed Secret.
 
 ### Create a Project to deploy MonitoringStack
 
@@ -71,6 +74,9 @@ kubectl apply -f docs/user-guides/federation/manifests/10-ms.yaml
 
 ### Grant Permission to Federate In-Cluster Prometheus
 
+Grant `cluster-monitoring-view` to the **reader** whose token the managed
+Secret contains. The example below uses the stack's runtime ServiceAccount.
+
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -92,13 +98,27 @@ subjects:
   namespace: federate-cmo
 ```
 
-Or run
+Apply the following file as-is only if `federate-cmo-ms-prometheus` is the
+reader. Otherwise apply your edited copy instead.
 
 ```sh
 kubectl apply -f docs/user-guides/federation/manifests/11-crb.yaml
 ```
 
-### Create ServiceMonitor for Federation
+Grant the **configuration writer** the local ServiceMonitor editor. The
+monitor selects a local Service and rewrites the scrape address.
+
+```sh
+kubectl create rolebinding federation-editor -n federate-cmo \
+  --clusterrole=coo-servicemonitor-editor --serviceaccount=automation:monitoring-deployer
+```
+
+### Use a managed Secret
+
+Have the platform provision and rotate the reader's token in Secret
+`federate-cmo/federation-reader`, key `token`. The binding does not create
+this Secret. If migrating from `bearerTokenFile`, see
+[ServiceMonitor credentials](cr-authorization.md#servicemonitor-credentials).
 
 ```yaml
 apiVersion: monitoring.rhobs/v1
@@ -147,7 +167,10 @@ spec:
     scheme: https
     path: "/federate"
 
-    bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+    authorization:
+      credentials:
+        name: federation-reader
+        key: token
 
     tlsConfig:
       serverName: prometheus-k8s.openshift-monitoring.svc
@@ -157,7 +180,7 @@ spec:
           name: openshift-service-ca.crt
 ```
 
-Or run
+As the configuration writer, apply the shipped manifest:
 
 ```sh
 kubectl apply -f docs/user-guides/federation/manifests/20-smon-cmo.yaml
@@ -165,43 +188,35 @@ kubectl apply -f docs/user-guides/federation/manifests/20-smon-cmo.yaml
 
 ## Validation
 
-Verify that the MonitoringStack resource is available:
+As the administrator, wait for the stack and forward the Prometheus port to loopback:
 
 ```sh
-kubectl wait --for=condition=Available -n federate-cmo --timeout=10s monitoringstacks federate-cmo-ms
+kubectl wait -n federate-cmo --for=condition=Available --timeout=5m monitoringstacks.monitoring.rhobs/federate-cmo-ms
+kubectl port-forward -n federate-cmo --address 127.0.0.1 svc/federate-cmo-ms-prometheus 9090:9090
 ```
 
-You can verify if the setup works by using either the Prometheus UI or by inspecting
-`<prometheus>/api/v1/targets`.
-
-### Prometheus UI
-
-Access Prometheus UI by port-forwarding the `federate-cmo-ms-prometheus`
-service created by the Observability Operator as follows
+The Service forwards to one replica. To check each replica, forward to
+`pod/prometheus-federate-cmo-ms-0` and `pod/prometheus-federate-cmo-ms-1`
+in turn. After a few 30-second scrape intervals, run this in another terminal:
 
 ```sh
-kubectl port-forward svc/federate-cmo-ms-prometheus 9090:9090 --address 0.0.0.0 -n federate-cmo
-
-# open: http://localhost:9090/targets
+curl -fsS 'http://127.0.0.1:9090/api/v1/targets?state=active' |
+  jq -e '
+    if .status != "success" then error("Target query failed") else
+      [.data.activeTargets[]
+       | select(.scrapePool == "serviceMonitor/federate-cmo/federate-cmo-smon/0")
+       | {health, lastError, lastScrape}]
+      | if length == 0 then error("No active federation targets")
+        elif all(.[]; .health == "up" and .lastError == "") then .
+        else error("Unhealthy federation targets: \(.)") end
+    end'
 ```
 
-### Inspect `api/v1/targets`
+If no targets appear, check the stack and Service selectors and the monitor's
+events. For a failed scrape, inspect `lastError` for authentication or TLS errors.
+Confirm that the following query in [Prometheus](http://127.0.0.1:9090/)
+returns a positive count, including after credential rotation:
 
-Run the following command to inspects all active targets for `federate-cmo-smon`
-service
-
-```sh
-kubectl exec -n federate-cmo -it sts/prometheus-federate-cmo-ms -- \
-    curl -s 'http://localhost:9090/api/v1/targets?state=active' |
-    jq '.data.activeTargets[]| select(.scrapePool | contains("federate-cmo-smon"))| .labels'
-```
-
-The above should return the following JSON:
-
-```json
-{
-  "instance": "prometheus-k8s.openshift-monitoring.svc:9091",
-  "job": "federate-cmo-ms-prometheus",
-  "source": "my-openshift-cluster"
-}
+```promql
+count(container_memory_working_set_bytes{namespace="federate-cmo",source="my-openshift-cluster"})
 ```

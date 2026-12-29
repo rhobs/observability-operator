@@ -47,9 +47,10 @@ install_obo() {
 		subscription.operators.coreos.com observability-operator --timeout=60s
 
 	ok "Observability Operator subscription is ready"
-	wait_for_operators_ready "$OPERATORS_NS"
-
+	# On Kubernetes < 1.30 COO needs OpenShift mode for service-ca before
+	# the operator Deployment can become ready.
 	enable_ocp
+	wait_for_operators_ready "$OPERATORS_NS"
 }
 
 enable_ocp() {
@@ -75,7 +76,7 @@ enable_ocp() {
       echo "oc patch failed (attempt $((retry_count+1))/$max_retries), retrying..."
     fi
     sleep 10
-    ((retry_count++))
+    ((++retry_count))
     if [ "$retry_count" -eq "$max_retries" ]; then
       err "Failed to update CSV ${CSV_NAME} after $max_retries attempts"
       exit 1

@@ -8,6 +8,7 @@ metadata:
     app.kubernetes.io/instance: persesdashboard-editor-role
     app.kubernetes.io/name: clusterrole
     app.kubernetes.io/part-of: perses-operator
+    observability.openshift.io/bundled-user-role: "true"
   name: persesdashboard-editor-role
 rules:
 - apiGroups:
@@ -28,3 +29,11 @@ rules:
   - persesdashboards/status
   verbs:
   - get
+- apiGroups:
+  - authorization.observability.openshift.io
+  resources:
+  - persesdashboards
+  verbs:
+  - create
+  - delete
+  - update
