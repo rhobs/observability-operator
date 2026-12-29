@@ -52,9 +52,9 @@ func ConsoleNameForType(pluginType uiv1alpha1.UIPluginType) string {
 }
 
 func PluginInfoBuilder(ctx context.Context, k client.Client, dk dynamic.Interface, plugin *uiv1alpha1.UIPlugin, pluginConf UIPluginsConfiguration, compatibilityInfo CompatibilityEntry, logger logr.Logger) (*UIPluginInfo, error) {
-	image := pluginConf.Images[compatibilityInfo.ImageKey]
+	image := pluginConf.Images["ui-monitoring"]
 	if image == "" {
-		return nil, fmt.Errorf("no image provided for plugin type %s with key %s", plugin.Spec.Type, compatibilityInfo.ImageKey)
+		return nil, fmt.Errorf("no image provided for plugin type %s with key ui-monitoring", plugin.Spec.Type)
 	}
 
 	namespace := pluginConf.ResourcesNamespace
@@ -99,7 +99,7 @@ func PluginInfoBuilder(ctx context.Context, k client.Client, dk dynamic.Interfac
 
 	case uiv1alpha1.TypeMonitoring:
 		pluginInfo, err = createMonitoringPluginInfo(plugin, namespace, plugin.Name, image, compatibilityInfo.Features, pluginConf.Images["health-analyzer"], pluginConf.Images["perses"])
-		if err != nil {
+		if err != nil && (pluginInfo == nil || !pluginInfo.AreMonitoringFeatsDisabled) {
 			return nil, err
 		}
 

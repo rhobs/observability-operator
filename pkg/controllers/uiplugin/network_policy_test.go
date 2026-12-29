@@ -2,9 +2,12 @@ package uiplugin
 
 import (
 	"context"
+	"encoding/json"
 	"sort"
 	"testing"
 
+	"github.com/go-logr/logr"
+	"gotest.tools/v3/assert"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -17,7 +20,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	uiv1alpha1 "github.com/rhobs/observability-operator/pkg/apis/uiplugin/v1alpha1"
-	"gotest.tools/v3/assert"
 )
 
 type expectedNetworkPolicyIngressRule struct {
@@ -42,7 +44,7 @@ func TestNetworkPolicyBuilders(t *testing.T) {
 	}{
 		{
 			name:                "monitoring plugin backend allows console and acm proxy ports",
-			policy:              newPluginBackendNetworkPolicy("monitoring", uiv1alpha1.TypeMonitoring, namespace),
+			policy:              newPluginBackendNetworkPolicy(namespace),
 			expectedName:        "monitoring-network-policy",
 			expectedPodSelector: componentLabels("monitoring"),
 			expectedIngress: []expectedNetworkPolicyIngressRule{{
@@ -50,18 +52,6 @@ func TestNetworkPolicyBuilders(t *testing.T) {
 					{namespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"kubernetes.io/metadata.name": "openshift-console"}}},
 				},
 				ports: []int32{9443, 9444, 9445},
-			}},
-		},
-		{
-			name:                "other plugin backend remains console to 9443",
-			policy:              newPluginBackendNetworkPolicy("logging", uiv1alpha1.TypeLogging, namespace),
-			expectedName:        "logging-network-policy",
-			expectedPodSelector: componentLabels("logging"),
-			expectedIngress: []expectedNetworkPolicyIngressRule{{
-				from: []expectedNetworkPolicyPeer{
-					{namespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"kubernetes.io/metadata.name": "openshift-console"}}},
-				},
-				ports: []int32{9443},
 			}},
 		},
 		{
@@ -166,13 +156,8 @@ func TestNetworkPolicyNamespaceSelectors(t *testing.T) {
 		allowedNamespaces map[string]bool
 	}{
 		{
-			name:              "plugin backend",
-			policy:            newPluginBackendNetworkPolicy("logging", uiv1alpha1.TypeLogging, "operator"),
-			allowedNamespaces: map[string]bool{"openshift-console": true},
-		},
-		{
 			name:              "monitoring plugin backend",
-			policy:            newPluginBackendNetworkPolicy("monitoring", uiv1alpha1.TypeMonitoring, "operator"),
+			policy:            newPluginBackendNetworkPolicy("operator"),
 			allowedNamespaces: map[string]bool{"openshift-console": true},
 		},
 		{
@@ -216,24 +201,15 @@ func TestPluginNetworkPolicyReconcilers_ReconcileExpectedPolicies(t *testing.T) 
 		name                  string
 		pluginName            string
 		pluginType            uiv1alpha1.UIPluginType
-		korrel8rEnabled       bool
 		healthAnalyzerEnabled bool
 		persesEnabled         bool
 		expectedPolicyNames   []string
 	}{
 		{
-			name:                "troubleshooting with korrel8r enabled",
+			name:                "troubleshooting leaves the separately reconciled Korrel8r policy alone",
 			pluginName:          "troubleshooting-panel",
 			pluginType:          uiv1alpha1.TypeTroubleshootingPanel,
-			korrel8rEnabled:     true,
-			expectedPolicyNames: []string{"korrel8r-network-policy", "troubleshooting-panel-network-policy"},
-		},
-		{
-			name:                "troubleshooting with korrel8r disabled",
-			pluginName:          "troubleshooting-panel",
-			pluginType:          uiv1alpha1.TypeTroubleshootingPanel,
-			korrel8rEnabled:     false,
-			expectedPolicyNames: []string{"troubleshooting-panel-network-policy"},
+			expectedPolicyNames: []string{},
 		},
 		{
 			name:                  "monitoring with optional workloads enabled",
@@ -241,25 +217,25 @@ func TestPluginNetworkPolicyReconcilers_ReconcileExpectedPolicies(t *testing.T) 
 			pluginType:            uiv1alpha1.TypeMonitoring,
 			healthAnalyzerEnabled: true,
 			persesEnabled:         true,
-			expectedPolicyNames:   []string{"health-analyzer-network-policy", "monitoring-network-policy", "perses-network-policy"},
+			expectedPolicyNames:   []string{"health-analyzer-network-policy", "perses-network-policy"},
 		},
 		{
 			name:                "monitoring with optional workloads disabled",
 			pluginName:          "monitoring",
 			pluginType:          uiv1alpha1.TypeMonitoring,
-			expectedPolicyNames: []string{"monitoring-network-policy"},
+			expectedPolicyNames: []string{},
 		},
 		{
-			name:                "logging backend policy",
+			name:                "logging does not create a policy",
 			pluginName:          "logging",
 			pluginType:          uiv1alpha1.TypeLogging,
-			expectedPolicyNames: []string{"logging-network-policy"},
+			expectedPolicyNames: []string{},
 		},
 		{
-			name:                "distributed tracing backend policy",
+			name:                "distributed tracing does not create a policy",
 			pluginName:          "distributed-tracing",
 			pluginType:          uiv1alpha1.TypeDistributedTracing,
-			expectedPolicyNames: []string{"distributed-tracing-network-policy"},
+			expectedPolicyNames: []string{},
 		},
 	}
 
@@ -273,7 +249,19 @@ func TestPluginNetworkPolicyReconcilers_ReconcileExpectedPolicies(t *testing.T) 
 			}
 			client := newNetworkPolicyRecordingClient()
 
-			reconcilers := pluginNetworkPolicyReconcilers(plugin, UIPluginInfo{Name: tc.pluginName}, "openshift-operators", client, tc.korrel8rEnabled, tc.healthAnalyzerEnabled, tc.persesEnabled)
+			info := UIPluginInfo{Name: tc.pluginName, ResourceNamespace: "openshift-operators"}
+			if tc.healthAnalyzerEnabled || tc.persesEnabled {
+				plugin.Spec.Monitoring = &uiv1alpha1.MonitoringConfig{}
+			}
+			if tc.healthAnalyzerEnabled {
+				info.HealthAnalyzerImage = "health"
+				plugin.Spec.Monitoring.ClusterHealthAnalyzer = &uiv1alpha1.ClusterHealthAnalyzerReference{Enabled: true}
+			}
+			if tc.persesEnabled {
+				info.PersesImage = "perses"
+				plugin.Spec.Monitoring.Perses = &uiv1alpha1.PersesReference{Enabled: true}
+			}
+			reconcilers := sharedBackendReconcilers(plugin, info, logr.Discard(), client)
 			for _, reconciler := range reconcilers {
 				assert.NilError(t, reconciler.Reconcile(context.Background(), client, networkPolicyTestScheme(t)))
 			}
@@ -304,7 +292,10 @@ func (c *networkPolicyRecordingClient) Get(_ context.Context, key client.ObjectK
 }
 
 func (c *networkPolicyRecordingClient) Create(_ context.Context, obj client.Object, _ ...client.CreateOption) error {
-	policy := obj.(*networkingv1.NetworkPolicy)
+	policy, ok := obj.(*networkingv1.NetworkPolicy)
+	if !ok {
+		return nil
+	}
 	key := client.ObjectKeyFromObject(policy)
 	if _, ok := c.policies[key]; ok {
 		return apierrors.NewAlreadyExists(schema.GroupResource{Group: networkingv1.GroupName, Resource: "networkpolicies"}, policy.Name)
@@ -315,9 +306,21 @@ func (c *networkPolicyRecordingClient) Create(_ context.Context, obj client.Obje
 	c.policies[key] = policy.DeepCopy()
 	return nil
 }
-
-func (c *networkPolicyRecordingClient) Apply(_ context.Context, _ runtime.ApplyConfiguration, _ ...client.ApplyOption) error {
+func (c *networkPolicyRecordingClient) Delete(_ context.Context, obj client.Object, _ ...client.DeleteOption) error {
+	policy, ok := obj.(*networkingv1.NetworkPolicy)
+	if !ok {
+		return nil
+	}
+	delete(c.policies, client.ObjectKeyFromObject(policy))
 	return nil
+}
+
+func (c *networkPolicyRecordingClient) Apply(_ context.Context, obj runtime.ApplyConfiguration, _ ...client.ApplyOption) error {
+	raw, err := json.Marshal(obj)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, obj)
 }
 
 func (c *networkPolicyRecordingClient) policyNames() []string {

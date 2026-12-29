@@ -107,7 +107,11 @@ func (r *recordingClient) Create(_ context.Context, obj client.Object, _ ...clie
 
 func (r *recordingClient) Apply(_ context.Context, obj k8sruntime.ApplyConfiguration, _ ...client.ApplyOption) error {
 	r.applied = append(r.applied, obj)
-	return nil
+	raw, err := json.Marshal(obj)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(raw, obj)
 }
 
 func (r *recordingClient) Delete(_ context.Context, obj client.Object, _ ...client.DeleteOption) error {

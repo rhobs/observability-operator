@@ -1,0 +1,49 @@
+package uiplugin
+
+import (
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	"github.com/rhobs/observability-operator/pkg/reconciler"
+)
+
+func sharedReconcilers(objects []client.Object, signals []sharedSignal, component string, apiReader client.Reader, check reconciler.WithdrawnOwnerCheck) ([]reconciler.Reconciler, error) {
+	owners, err := sharedOwners(signals)
+	if err != nil {
+		return nil, err
+	}
+	components := make([]reconciler.Reconciler, 0, len(objects))
+	for _, object := range objects {
+		desired := object.DeepCopyObject().(client.Object)
+		desired.SetOwnerReferences(owners)
+		// Labels must not depend on which contributor happens to be first.
+		components = append(components, reconciler.NewSharedOwnedUpdater(desired, component, apiReader, check))
+	}
+	return components, nil
+}
+
+func sharedFrontendObjects(state sharedState) []client.Object {
+	info := state.Info
+	namespace := info.ResourceNamespace
+	// Monitoring's policy covers the frontend and both ACM proxy listeners,
+	// including when Monitoring joins an already-running shared frontend.
+	policy := newPluginBackendNetworkPolicy(namespace)
+	policy.Labels = componentLabels(info.Name)
+	objects := []client.Object{
+		policy,
+		newServiceAccount(info.Name, namespace),
+		newMonitoringService(info.Name, namespace),
+		newConsolePlugin(info, namespace),
+	}
+	if info.ConfigMap != nil {
+		objects = append(objects, info.ConfigMap)
+	}
+	for _, object := range state.RBAC {
+		objects = append(objects, sharedFrontendRBACObject(object, namespace))
+	}
+	// On conflict applySharedRuntime refreshes only the live Deployment's owners.
+	if state.Placement != nil {
+		objects = append(objects, newDeployment(info, namespace, state.Placement))
+	}
+
+	return objects
+}

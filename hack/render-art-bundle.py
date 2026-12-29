@@ -50,10 +50,7 @@ ALERTMANAGER = "quay.io/prometheus/alertmanager:v0.33.1"
 PROMETHEUS = "quay.io/prometheus/prometheus:v3.13.1"
 THANOS = "quay.io/thanos/thanos:v0.42.2"
 PERSES = "quay.io/openshift-observability-ui/perses:v0.55.1"
-UI_TRACING = "quay.io/openshift-observability-ui/distributed-tracing-console-plugin:v1.2.0"
-UI_LOGGING = "quay.io/openshift-observability-ui/logging-view-plugin:v6.3.0"
-UI_TROUBLESHOOTING = "quay.io/openshift-observability-ui/troubleshooting-panel-console-plugin:v1.1.0"
-UI_MONITORING = "quay.io/openshift-observability-ui/monitoring-console-plugin:v1.1.0"
+UI_MONITORING = "quay.io/rh-ee-dchromik/monitoring-console-plugin:OU-1598-single-monitoring-plugin@sha256:2a268ffb521c82e216d536589417c2574e23e7d8ace5c98d35c1e341d21af26b"
 KORREL8R = "quay.io/korrel8r/korrel8r:0.13.8"
 HEALTH_ANALYZER = "quay.io/openshiftanalytics/cluster-health-analyzer:v1.2.0"
 
@@ -75,9 +72,6 @@ def image_table(version):
         ("thanos-rhel9", "thanos", THANOS),
         ("obo-prometheus-operator-admission-webhook-rhel9", "prometheus-operator-admission-webhook", ADMISSION_WEBHOOK),
         ("obo-prometheus-rhel9-operator", "prometheus-operator", PROMETHEUS_OPERATOR),
-        ("distributed-tracing-console-plugin-rhel9", "ui-tracing", UI_TRACING),
-        ("logging-console-plugin-rhel9", "ui-logging", UI_LOGGING),
-        ("troubleshooting-panel-console-plugin-rhel9", "ui-troubleshooting", UI_TROUBLESHOOTING),
         ("monitoring-console-plugin-rhel9", "ui-monitoring", UI_MONITORING),
         ("korrel8r-rhel9", "korrel8r", KORREL8R),
         ("cluster-health-analyzer-rhel9", "cluster-health-analyzer", HEALTH_ANALYZER),
@@ -92,9 +86,6 @@ OPERATOR_IMAGES = [
     ("RELATED_IMAGE_PROMETHEUS", PROMETHEUS, "prometheus"),
     ("RELATED_IMAGE_THANOS", THANOS, "thanos"),
     ("RELATED_IMAGE_PERSES", PERSES, "perses"),
-    ("RELATED_IMAGE_CONSOLE_DISTRIBUTED_TRACING_PLUGIN", UI_TRACING, "ui-distributed-tracing"),
-    ("RELATED_IMAGE_CONSOLE_LOGGING_PLUGIN", UI_LOGGING, "ui-logging"),
-    ("RELATED_IMAGE_CONSOLE_TROUBLESHOOTING_PANEL_PLUGIN", UI_TROUBLESHOOTING, "ui-troubleshooting-panel"),
     ("RELATED_IMAGE_CONSOLE_MONITORING_PLUGIN", UI_MONITORING, "ui-monitoring"),
     ("RELATED_IMAGE_KORREL8R", KORREL8R, "korrel8r"),
     ("RELATED_IMAGE_CLUSTER_HEALTH_ANALYZER", HEALTH_ANALYZER, "health-analyzer"),

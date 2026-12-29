@@ -26,7 +26,7 @@ func TestLoggingPluginFeatures(t *testing.T) {
 		lokiStackResource: "LokiStackList",
 	})
 	info, err := PluginInfoBuilder(context.Background(), nil, dynamicClient, plugin, UIPluginsConfiguration{
-		Images: map[string]string{"ui-logging": "logging-image"},
+		Images: map[string]string{"ui-monitoring": "monitoring-image"},
 	}, compatibility, logr.Discard())
 	assert.NilError(t, err)
 	assert.DeepEqual(t, info.ExtraArgs, []string{

@@ -96,10 +96,9 @@ features, gate them the same way.
 
 ### UIPlugin compatibility matrix
 
-UIPlugin images and support levels are managed through the compatibility
-matrix in `pkg/controllers/uiplugin/compatibility_matrix.go`. When
-adding or updating a console plugin, update the matrix entries. Tests
-for the matrix are in `compatibility_matrix_test.go`.
+UIPlugin version ranges, support levels and features are managed in
+`pkg/controllers/uiplugin/compatibility_matrix.go` and tested in
+`compatibility_matrix_test.go`.
 
 ## Commit conventions
 

@@ -9,7 +9,6 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/client-go/util/csaupgrade"
@@ -102,27 +101,10 @@ func (r SharedUpdater) Reconcile(ctx context.Context, c client.Client, scheme *r
 	justCreated := false
 	err := r.apiReader.Get(ctx, key, live)
 	if apierrors.IsNotFound(err) {
-		// Apply is an upsert and would take over a resource created after the
-		// Get. Reserve the name with an atomic Create instead.
-		created := r.resource.DeepCopyObject().(client.Object)
-		err = c.Create(ctx, created, client.FieldOwner(fieldManager))
-		if apierrors.IsAlreadyExists(err) {
-			err = r.apiReader.Get(ctx, key, live)
-			if apierrors.IsNotFound(err) {
-				// Created and deleted by someone else since our Create: report a
-				// conflict so the controller quietly retries.
-				gvk := r.resource.GetObjectKind().GroupVersionKind()
-				return apierrors.NewConflict(schema.GroupResource{Group: gvk.Group, Resource: gvk.Kind}, key.Name,
-					fmt.Errorf("%s: deleted while being created", id))
-			}
-		} else if err != nil {
-			return fmt.Errorf("%s: shared updater failed to create: %w", id, err)
-		} else {
-			live, justCreated = created, true
-		}
+		live, justCreated, err = reserveName(ctx, c, r.apiReader, r.resource, live)
 	}
 	if err != nil {
-		return fmt.Errorf("%s: shared updater failed to get: %w", id, err)
+		return fmt.Errorf("%s: shared updater failed to read or reserve: %w", id, err)
 	}
 	if live.GetLabels()[util.ResourceLabel] != util.OpName {
 		log.FromContext(ctx).Info("not updating shared resource that is not managed by "+util.OpName, "resource", id)

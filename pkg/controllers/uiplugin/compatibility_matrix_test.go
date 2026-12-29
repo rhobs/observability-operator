@@ -43,11 +43,57 @@ func TestCompatibilityMatrixMaxVersions(t *testing.T) {
 	}
 }
 
+var sharedSignalTypes = []uiv1alpha1.UIPluginType{
+	uiv1alpha1.TypeMonitoring, uiv1alpha1.TypeLogging,
+	uiv1alpha1.TypeDistributedTracing, uiv1alpha1.TypeTroubleshootingPanel,
+}
+
+// Every GA signal serves from the shared frontend.
+func TestCompatibilityMatrixSharedDeployment(t *testing.T) {
+	for _, tc := range []struct {
+		clusterVersion string
+		shared         bool
+	}{
+		{clusterVersion: "4.21.0", shared: false},
+		{clusterVersion: "4.22.0-0.nightly-2026-01-01", shared: true},
+		{clusterVersion: "4.22.0", shared: true},
+		{clusterVersion: "4.24.0", shared: true},
+		{clusterVersion: "5.2.0", shared: true},
+	} {
+		t.Run(tc.clusterVersion, func(t *testing.T) {
+			assert.Equal(t, sharedDeploymentEnabled(tc.clusterVersion), tc.shared)
+			for _, pluginType := range sharedSignalTypes {
+				_, err := lookupImageAndFeatures(pluginType, tc.clusterVersion)
+				assert.Equal(t, err == nil, tc.shared, "%s", pluginType)
+			}
+		})
+	}
+}
+
+// Shared signals run in the merged frontend.
+func TestSharedSignalsRenderTheMergedImage(t *testing.T) {
+	for _, pluginType := range sharedSignalTypes {
+		t.Run(string(pluginType), func(t *testing.T) {
+			plugin := cleanupTestSignalPlugin(string(pluginType), pluginType)
+			switch pluginType {
+			case uiv1alpha1.TypeMonitoring:
+				plugin = reconcileTestMonitoring("monitoring")
+			case uiv1alpha1.TypeLogging:
+				plugin = reconcileTestLogging(t, "logging")
+			}
+			rm := sharedReconcileTestManager(t, plugin)
+			plan, err := rm.planSharedReconciliation(t.Context())
+			assert.NilError(t, err)
+			assert.Assert(t, plan.State != nil, "%v", plan.Errors)
+			assert.Equal(t, plan.State.Info.Image, rm.pluginConf.Images["ui-monitoring"])
+		})
+	}
+}
+
 func TestLookupImageAndFeatures(t *testing.T) {
 	for _, tc := range []struct {
 		pluginType       uiv1alpha1.UIPluginType
 		clusterVersion   string
-		expectedKey      string
 		expectedErr      error
 		expectedFeatures []string
 		supportLevel     SupportLevel
@@ -56,28 +102,24 @@ func TestLookupImageAndFeatures(t *testing.T) {
 		{
 			pluginType:     uiv1alpha1.TypeLogging,
 			clusterVersion: "4.21",
-			expectedKey:    "",
 			expectedErr:    fmt.Errorf("dynamic plugins in this operator are not supported before 4.22"),
 			supportLevel:   GeneralAvailability,
 		},
 		{
 			pluginType:     uiv1alpha1.TypeTroubleshootingPanel,
 			clusterVersion: "4.21",
-			expectedKey:    "",
 			expectedErr:    fmt.Errorf("dynamic plugins in this operator are not supported before 4.22"),
 			supportLevel:   GeneralAvailability,
 		},
 		{
 			pluginType:     uiv1alpha1.TypeDistributedTracing,
 			clusterVersion: "4.21",
-			expectedKey:    "",
 			expectedErr:    fmt.Errorf("dynamic plugins in this operator are not supported before 4.22"),
 			supportLevel:   GeneralAvailability,
 		},
 		{
 			pluginType:     uiv1alpha1.TypeMonitoring,
 			clusterVersion: "4.21",
-			expectedKey:    "",
 			expectedErr:    fmt.Errorf("dynamic plugins in this operator are not supported before 4.22"),
 			supportLevel:   GeneralAvailability,
 		},
@@ -85,7 +127,6 @@ func TestLookupImageAndFeatures(t *testing.T) {
 		{
 			pluginType:       uiv1alpha1.TypeLogging,
 			clusterVersion:   "v4.22.0-0.nightly-2024-06-06-064349",
-			expectedKey:      "ui-logging",
 			expectedErr:      nil,
 			expectedFeatures: []string{},
 			supportLevel:     GeneralAvailability,
@@ -93,21 +134,18 @@ func TestLookupImageAndFeatures(t *testing.T) {
 		{
 			pluginType:       uiv1alpha1.TypeLogging,
 			clusterVersion:   "4.23.0",
-			expectedKey:      "ui-logging",
 			expectedFeatures: []string{},
 			supportLevel:     GeneralAvailability,
 		},
 		{
 			pluginType:     uiv1alpha1.TypeTroubleshootingPanel,
 			clusterVersion: "4.24.0-0.nightly-2024-03-11-200348",
-			expectedKey:    "ui-troubleshooting-panel",
 			expectedErr:    nil,
 			supportLevel:   GeneralAvailability,
 		},
 		{
 			pluginType:       uiv1alpha1.TypeMonitoring,
 			clusterVersion:   "4.24.0-0.nightly-2024-03-11-200348",
-			expectedKey:      "ui-monitoring",
 			expectedFeatures: []string{},
 			expectedErr:      nil,
 			supportLevel:     GeneralAvailability,
@@ -115,22 +153,19 @@ func TestLookupImageAndFeatures(t *testing.T) {
 		{
 			pluginType:     uiv1alpha1.TypeDistributedTracing,
 			clusterVersion: "4.24.0-0.nightly-2024-03-11-200348",
-			expectedKey:    "ui-distributed-tracing",
 			expectedErr:    nil,
 			supportLevel:   GeneralAvailability,
 		},
 		// Errors
 		{
-			pluginType:     "non-existent-plugin",
+			pluginType:     "non-existent-feature",
 			clusterVersion: "4.24.0-0.nightly-2024-03-11-200348",
-			expectedKey:    "",
-			expectedErr:    fmt.Errorf(`plugin "non-existent-plugin": no compatible image found for cluster version "v4.24.0-0.nightly-2024-03-11-200348"`),
+			expectedErr:    fmt.Errorf(`feature "non-existent-feature" is not supported on cluster version "v4.24.0-0.nightly-2024-03-11-200348"`),
 			supportLevel:   "",
 		},
 		{
 			pluginType:     uiv1alpha1.TypeDistributedTracing,
 			clusterVersion: "4.10",
-			expectedKey:    "",
 			expectedErr:    fmt.Errorf("dynamic plugins in this operator are not supported before 4.22"),
 			supportLevel:   "",
 		},
@@ -144,9 +179,6 @@ func TestLookupImageAndFeatures(t *testing.T) {
 			}
 
 			assert.NilError(t, err)
-
-			t.Logf("%s == %s", tc.expectedKey, info.ImageKey)
-			assert.Equal(t, tc.expectedKey, info.ImageKey)
 
 			assert.Equal(t, tc.supportLevel, info.SupportLevel)
 

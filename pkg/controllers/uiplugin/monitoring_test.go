@@ -367,7 +367,7 @@ func TestCreateMonitoringPluginInfoDisabledFeatures(t *testing.T) {
 			assert.DeepEqual(t, pluginInfo.ExtraArgs, []string{
 				"-config-path=/opt/app-root/config",
 				"-static-path=/opt/app-root/web/dist",
-				"-features=mcp-overview",
+				"-features=overview",
 			})
 		})
 	}
