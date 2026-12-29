@@ -75,7 +75,7 @@ spec:
         }
         jq -e '.auths | type == "object"' "$REGISTRY_AUTH_FILE" > /dev/null
         raw=$(skopeo inspect --retry-times 3 --config --override-os linux --override-arch amd64 "docker://$fbc" |
-          jq -er '.config.Labels["com.redhat.fbc.openshift.version"] // .config.Labels.version')
+          jq -er '.config.Labels["dev.konflux-ci.fbc.openshift.versions"] // .config.Labels.version')
         versions=$(jq -ner --arg raw "$raw" '
           $raw | (if startswith("[") then fromjson[] else . end) | strings |
           capture("^v?(?<minor>[0-9]+\\.[0-9]+)(\\.[0-9]+.*)?$").minor
