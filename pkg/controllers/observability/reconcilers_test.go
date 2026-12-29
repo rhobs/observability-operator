@@ -5,8 +5,10 @@ import (
 	"errors"
 	"testing"
 
+	lokiv1 "github.com/grafana/loki/operator/api/loki/v1"
 	tempov1alpha1 "github.com/grafana/tempo-operator/api/tempo/v1alpha1"
 	otelv1beta1 "github.com/open-telemetry/opentelemetry-operator/apis/v1beta1"
+	clfv1 "github.com/openshift/cluster-logging-operator/api/observability/v1"
 	olmv1alpha1 "github.com/operator-framework/api/pkg/operators/v1alpha1"
 	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
@@ -355,6 +357,8 @@ func TestGetReconcilers(t *testing.T) {
 			// unlabelled, so it is not deleted.
 			mockClient.On("Get", context.Background(), mock.Anything, mock.IsType(&rbacv1.ClusterRole{}), mock.Anything).Return(nil).Maybe()
 			mockClient.On("Get", context.Background(), mock.Anything, mock.IsType(&rbacv1.ClusterRoleBinding{}), mock.Anything).Return(nil).Maybe()
+			// No test case enables logging, so its per-installer inventory is cleaned up.
+			expectLoggingCleanup(mockClient)
 			// Shared UIPlugin cleanup is label-guarded: the plugin is read, and
 			// deleted only because it carries COO's managed-by label.
 			mockClient.On("Get", context.Background(), mock.Anything, mock.IsType(&uiv1alpha1.UIPlugin{}), mock.Anything).
@@ -368,17 +372,15 @@ func TestGetReconcilers(t *testing.T) {
 				OpenTelemetryOperator: OperatorInstallConfig{
 					Namespace:          "operators",
 					PackageName:        "otel",
-					StartingCSV:        "otel",
-					Channel:            "stable",
 					EquivalentPackages: []string{"opentelemetry-operator"},
 				},
 				TempoOperator: OperatorInstallConfig{
 					Namespace:          "operators",
 					PackageName:        "tempo",
-					StartingCSV:        "tempo",
-					Channel:            "stable",
 					EquivalentPackages: []string{"tempo-operator"},
 				},
+				LokiOperator:           OperatorInstallConfig{Namespace: "operators", PackageName: "loki-operator"},
+				ClusterLoggingOperator: OperatorInstallConfig{Namespace: "operators", PackageName: "cluster-logging"},
 			}), operatorsStatus{
 				subs: test.installedSubscriptions,
 			}, []obsv1alpha1.ObservabilityInstaller{*test.instance})
@@ -391,6 +393,17 @@ func TestGetReconcilers(t *testing.T) {
 		})
 	}
 
+}
+
+// expectLoggingCleanup expects deletion of the per-installer logging inventory,
+// which is cleaned up whenever logging is not enabled.
+func expectLoggingCleanup(mockClient *MockClient) {
+	for _, object := range []client.Object{
+		&lokiv1.LokiStack{}, &clfv1.ClusterLogForwarder{}, &corev1.ServiceAccount{},
+		&rbacv1.ClusterRole{}, &rbacv1.ClusterRoleBinding{}, &corev1.Secret{}, &corev1.ConfigMap{},
+	} {
+		mockClient.On("Delete", context.Background(), mock.IsType(object), mock.Anything).Return(nil).Maybe()
+	}
 }
 
 func TestMissingCRDDeleter(t *testing.T) {
@@ -432,6 +445,8 @@ func getScheme() *runtime.Scheme {
 	utilruntime.Must(olmv1alpha1.AddToScheme(scheme))
 	utilruntime.Must(otelv1beta1.AddToScheme(scheme))
 	utilruntime.Must(tempov1alpha1.AddToScheme(scheme))
+	utilruntime.Must(lokiv1.AddToScheme(scheme))
+	utilruntime.Must(clfv1.AddToScheme(scheme))
 	return scheme
 }
 

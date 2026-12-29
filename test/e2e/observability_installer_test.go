@@ -41,27 +41,11 @@ func TestObservabilityInstallerController(t *testing.T) {
 
 	assertCRDExists(t, "observabilityinstallers.observability.openshift.io")
 
-	t.Run("ObservabilityInstallerTracing", testObservabilityInstallerTracing)
-	t.Run("ObservabilityInstallerEmptySpec", testObservabilityInstallerEmptySpec)
-}
-
-func testObservabilityInstallerTracing(t *testing.T) {
-	f.DumpOnFailure(t, f.DebugNamespaces(f.OperatorNamespace, "tracing-observability"))
+	// Deploy SeaweedFS once for all subtests: both the tracing and logging
+	// capabilities use it as their S3 backend. It is cleaned up only after
+	// all subtests have finished, so a subtest never races against a
+	// terminating seaweedfs namespace when re-applying the manifests.
 	ctx := context.Background()
-
-	// The ObservabilityInstaller installs operators via subscriptions,
-	// therefore it is necessary to change the COO subscription to Automatic approval
-	subs := &olmv1alpha1.SubscriptionList{}
-	errSubs := f.K8sClient.List(ctx, subs, &client.ListOptions{
-		Namespace: f.OperatorNamespace,
-	})
-	require.NoError(t, errSubs)
-	for _, sub := range subs.Items {
-		sub.Spec.InstallPlanApproval = olmv1alpha1.ApprovalAutomatic
-		err := f.K8sClient.Update(ctx, &sub)
-		require.NoError(t, err)
-	}
-
 	for _, doc := range strings.Split(seaweedfsManifests, "---") {
 		if strings.TrimSpace(doc) == "" {
 			continue
@@ -69,6 +53,17 @@ func testObservabilityInstallerTracing(t *testing.T) {
 		obj := deployManifest(t, doc)
 		f.CleanUp(t, func() { f.K8sClient.Delete(ctx, obj) })
 	}
+
+	t.Run("ObservabilityInstallerTracing", testObservabilityInstallerTracing)
+	t.Run("ObservabilityInstallerLogging", testObservabilityInstallerLogging)
+	t.Run("ObservabilityInstallerEmptySpec", testObservabilityInstallerEmptySpec)
+}
+
+func testObservabilityInstallerTracing(t *testing.T) {
+	f.DumpOnFailure(t, f.DebugNamespaces(f.OperatorNamespace, "tracing-observability"))
+	ctx := context.Background()
+
+	approveSubscriptionsAutomatically(t)
 
 	operandNamespace := &corev1.Namespace{
 		ObjectMeta: metav1.ObjectMeta{
@@ -416,6 +411,20 @@ func TestObservabilityInstallerValidation(t *testing.T) {
 				assert.ErrorContains(t, err, "Storage configuration is required when tracing is enabled")
 			}
 		})
+	}
+}
+
+// approveSubscriptionsAutomatically sets Automatic install plan approval on
+// the subscriptions in the operator namespace. The ObservabilityInstaller
+// installs operators via subscriptions in the same namespace, and OLM approves
+// install plans per namespace.
+func approveSubscriptionsAutomatically(t *testing.T) {
+	ctx := context.Background()
+	subs := &olmv1alpha1.SubscriptionList{}
+	require.NoError(t, f.K8sClient.List(ctx, subs, client.InNamespace(f.OperatorNamespace)))
+	for _, sub := range subs.Items {
+		sub.Spec.InstallPlanApproval = olmv1alpha1.ApprovalAutomatic
+		require.NoError(t, f.K8sClient.Update(ctx, &sub))
 	}
 }
 

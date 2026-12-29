@@ -1,0 +1,7 @@
+# Generated files: collapse in GitHub PR diffs (linguist) and mark diff=generated.
+# Keep these in sync with `make generate` outputs.
+bundle/** linguist-generated=true
+bundle-art/** linguist-generated=true
+deploy/crds/** linguist-generated=true
+docs/api.md linguist-generated=true
+**/zz_generated.deepcopy.go linguist-generated=true

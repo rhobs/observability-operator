@@ -79,9 +79,7 @@ type OperatorConfiguration struct {
 }
 
 type ObservabilityInstallerConfiguration struct {
-	COONamespace     string
-	OpenTelemetryCSV string
-	TempoCSV         string
+	COONamespace string
 }
 
 func WithNamespace(ns string) func(*OperatorConfiguration) {
@@ -387,18 +385,22 @@ func New(ctx context.Context, cfg *OperatorConfiguration) (*Operator, error) {
 			OpenTelemetryOperator: obsctrl.OperatorInstallConfig{
 				Namespace:   cfg.ObservabilityInstaller.COONamespace,
 				PackageName: "opentelemetry-product",
-				StartingCSV: cfg.ObservabilityInstaller.OpenTelemetryCSV,
-				Channel:     "stable",
 				// Community build of the same operator.
 				EquivalentPackages: []string{"opentelemetry-operator"},
 			},
 			TempoOperator: obsctrl.OperatorInstallConfig{
 				Namespace:   cfg.ObservabilityInstaller.COONamespace,
 				PackageName: "tempo-product",
-				StartingCSV: cfg.ObservabilityInstaller.TempoCSV,
-				Channel:     "stable",
 				// Community build of the same operator.
 				EquivalentPackages: []string{"tempo-operator"},
+			},
+			LokiOperator: obsctrl.OperatorInstallConfig{
+				Namespace:   cfg.ObservabilityInstaller.COONamespace,
+				PackageName: "loki-operator",
+			},
+			ClusterLoggingOperator: obsctrl.OperatorInstallConfig{
+				Namespace:   cfg.ObservabilityInstaller.COONamespace,
+				PackageName: "cluster-logging",
 			},
 		}); err != nil {
 			return nil, fmt.Errorf("unable to register cluster observability controller: %w", err)

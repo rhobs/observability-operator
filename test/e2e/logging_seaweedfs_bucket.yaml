@@ -1,0 +1,30 @@
+# Creates the "loki" bucket in the SeaweedFS instance from traces_seaweedfs.yaml,
+# which only creates the "tempo" bucket.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: create-loki-bucket
+  namespace: seaweedfs
+spec:
+  backoffLimit: 10
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: create-bucket
+          image: public.ecr.aws/aws-cli/aws-cli:2.27.0
+          command:
+            - /bin/sh
+            - -c
+            - >-
+              aws s3api head-bucket --bucket loki ||
+              aws s3api create-bucket --bucket loki
+          env:
+            - name: AWS_ACCESS_KEY_ID
+              value: tempo
+            - name: AWS_SECRET_ACCESS_KEY
+              value: supersecret
+            - name: AWS_REGION
+              value: us-east-1
+            - name: AWS_ENDPOINT_URL
+              value: http://seaweedfs.seaweedfs.svc:8333

@@ -21,8 +21,10 @@ import (
 
 func testOptions() Options {
 	return Options{
-		OpenTelemetryOperator: OperatorInstallConfig{PackageName: "opentelemetry-product"},
-		TempoOperator:         OperatorInstallConfig{PackageName: "tempo-product"},
+		OpenTelemetryOperator:  OperatorInstallConfig{PackageName: "opentelemetry-product"},
+		TempoOperator:          OperatorInstallConfig{PackageName: "tempo-product"},
+		LokiOperator:           OperatorInstallConfig{PackageName: "loki-operator"},
+		ClusterLoggingOperator: OperatorInstallConfig{PackageName: "cluster-logging"},
 	}
 }
 
@@ -36,6 +38,66 @@ func installer(name, namespace string, capabilities *obsv1alpha1.CapabilitiesSpe
 func tracingEnabled() *obsv1alpha1.CapabilitiesSpec {
 	return &obsv1alpha1.CapabilitiesSpec{
 		Tracing: &obsv1alpha1.TracingSpec{CommonCapabilitiesSpec: obsv1alpha1.CommonCapabilitiesSpec{Enabled: true}},
+	}
+}
+
+func loggingEnabled() *obsv1alpha1.CapabilitiesSpec {
+	return &obsv1alpha1.CapabilitiesSpec{
+		Logging: &obsv1alpha1.LoggingSpec{CommonCapabilitiesSpec: obsv1alpha1.CommonCapabilitiesSpec{Enabled: true}},
+	}
+}
+
+func TestSharedPluginsFromCapabilities(t *testing.T) {
+	logging := installer("logging", "ns", loggingEnabled())
+	disabled := installer("disabled", "ns", nil)
+
+	// Every plugin is always inventoried, so it is cleaned up once unused.
+	plan, err := aggregateShared(capabilities(testOptions()), []obsv1alpha1.ObservabilityInstaller{logging, disabled})
+	require.NoError(t, err)
+	require.Len(t, plan.owned, 2)
+	require.Len(t, plan.desired, 1)
+	plugin, ok := plan.desired[0].(*uiv1alpha1.UIPlugin)
+	require.True(t, ok)
+	require.Equal(t, uiv1alpha1.LoggingPluginName, plugin.Name)
+
+	// Duplicate requests desire each shared plugin only once.
+	logging.Spec.Capabilities.Tracing = &obsv1alpha1.TracingSpec{CommonCapabilitiesSpec: obsv1alpha1.CommonCapabilitiesSpec{Enabled: true}}
+	plan, err = aggregateShared(capabilities(testOptions()), []obsv1alpha1.ObservabilityInstaller{logging, logging})
+	require.NoError(t, err)
+	require.Len(t, plan.desired, 2)
+	require.Len(t, plan.owned, 2)
+
+	now := metav1.Now()
+	logging.DeletionTimestamp = &now
+	plan, err = aggregateShared(capabilities(testOptions()), []obsv1alpha1.ObservabilityInstaller{logging, disabled})
+	require.NoError(t, err)
+	require.Empty(t, plan.desired, "a deleting installer must not desire plugins")
+	require.Len(t, plan.owned, 2, "unused plugins are cleaned up")
+}
+
+// Two installers enabling logging share one cluster-scoped plugin. The first
+// installer in list order supplies its configuration, so all installers
+// reconcile the same plugin and do not overwrite each other.
+func TestSharedPluginConfigIsStableAcrossInstallers(t *testing.T) {
+	first, second := installer("first", "ns-a", loggingEnabled()), installer("second", "ns-b", loggingEnabled())
+	for _, instances := range [][]obsv1alpha1.ObservabilityInstaller{{first, second}, {second, first}} {
+		plan, err := aggregateShared(capabilities(testOptions()), instances)
+		require.NoError(t, err)
+		require.Len(t, plan.desired, 1)
+		plugin, ok := plan.desired[0].(*uiv1alpha1.UIPlugin)
+		require.True(t, ok)
+		require.Equal(t, instances[0].Name+"-loki", plugin.Spec.Logging.LokiStack.Name)
+		require.Equal(t, instances[0].Namespace, plugin.Spec.Logging.LokiStack.Namespace)
+	}
+}
+
+func TestOperatorsDesiredAcrossInstallers(t *testing.T) {
+	instances := []obsv1alpha1.ObservabilityInstaller{installer("enabled", "ns", loggingEnabled()), installer("disabled", "ns", nil)}
+	plan, err := aggregateShared(capabilities(testOptions()), instances)
+	require.NoError(t, err)
+	require.Len(t, plan.operators, 4)
+	for _, operator := range plan.operators {
+		require.Equal(t, operator.Name == "loki" || operator.Name == "cluster-logging", operator.desired, operator.Name)
 	}
 }
 
@@ -167,6 +229,7 @@ func TestSharedCleanupIsLabelGuarded(t *testing.T) {
 			ctx := context.Background()
 			instance := installer("test", "test", nil)
 			existing := []client.Object{
+				plugin(uiv1alpha1.LoggingPluginName, uiv1alpha1.TypeLogging, tt.labels),
 				plugin(uiv1alpha1.DistributedTracingPluginName, uiv1alpha1.TypeDistributedTracing, tt.labels),
 			}
 			c := fake.NewClientBuilder().WithScheme(getScheme()).WithObjects(existing...).Build()
