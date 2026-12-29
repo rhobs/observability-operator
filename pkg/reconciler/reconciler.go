@@ -77,6 +77,17 @@ func NewUnmanagedUpdater(resource client.Object, owner metav1.Object) Updater {
 	return newUpdater(resource, owner, true)
 }
 
+// NewOwnerlessUpdater creates an Updater for a resource that has no owner
+// object, such as a singleton the operator maintains for itself. It sets no
+// controller reference and no part-of label, but still sets the managed-by
+// label so the resource stays within the operator cache's label selector.
+func NewOwnerlessUpdater(resource client.Object) Updater {
+	return Updater{
+		resource:               util.AddManagedLabels(resource),
+		shouldBypassSetCtrlRef: true,
+	}
+}
+
 // SharedUpdater applies a resource that is not owned by any single object,
 // such as a resource shared between several owners. Shared resources usually
 // have well-known names that a user or another tool may already have taken,
