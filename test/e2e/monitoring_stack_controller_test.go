@@ -151,6 +151,9 @@ func TestMonitoringStackController(t *testing.T) {
 	}, {
 		name:     "ClusterRoleBinding cleanup on policy change",
 		scenario: assertClusterRoleBindingCleanupOnPolicyChange,
+	}, {
+		name:     "Same-named stacks in different namespaces keep distinct cluster RBAC",
+		scenario: assertUniqueClusterRBACAcrossNamespaces,
 	}}
 	for _, tc := range ts {
 		t.Run(tc.name, tc.scenario)
@@ -1579,11 +1582,11 @@ func assertNoClusterRoleBindingWithPolicy(t *testing.T) {
 	_ = f.GetStackWhenAvailable(t, ms.Name, ms.Namespace)
 
 	// Assert ClusterRoleBinding is NOT created for Prometheus
-	promCRBName := stackName + "-prometheus"
+	promCRBName := monitoringstack.ClusterScopedRBACName(ms.Namespace, stackName, "prometheus")
 	f.AssertResourceNeverExists(promCRBName, "", &rbacv1.ClusterRoleBinding{})(t)
 
 	// Assert ClusterRoleBinding is NOT created for Alertmanager
-	amCRBName := stackName + "-alertmanager"
+	amCRBName := monitoringstack.ClusterScopedRBACName(ms.Namespace, stackName, "alertmanager")
 	f.AssertResourceNeverExists(amCRBName, "", &rbacv1.ClusterRoleBinding{})(t)
 
 	// Verify Prometheus is still created and becomes ready
@@ -1606,8 +1609,8 @@ func assertClusterRoleBindingCleanupOnPolicyChange(t *testing.T) {
 	_ = f.GetStackWhenAvailable(t, ms.Name, ms.Namespace)
 
 	// Assert ClusterRoleBindings exist
-	promCRBName := stackName + "-prometheus"
-	amCRBName := stackName + "-alertmanager"
+	promCRBName := monitoringstack.ClusterScopedRBACName(ms.Namespace, stackName, "prometheus")
+	amCRBName := monitoringstack.ClusterScopedRBACName(ms.Namespace, stackName, "alertmanager")
 	f.AssertClusterRoleBindingExists(promCRBName)(t)
 	f.AssertClusterRoleBindingExists(amCRBName)(t)
 
@@ -1650,4 +1653,90 @@ func assertClusterRoleBindingCleanupOnPolicyChange(t *testing.T) {
 	assert.NilError(t, err, "failed to get recreated alertmanager ClusterRoleBinding")
 	assert.Equal(t, amCRB.Subjects[0].Name, stackName+"-alertmanager", "unexpected ServiceAccount name after recreation")
 
+}
+
+// assertUniqueClusterRBACAcrossNamespaces reproduces COO-2520: two MonitoringStacks
+// with the same name in different namespaces must not share cluster-scoped RBAC.
+// Deleting one stack must leave the other stack's ClusterRole/CRB intact.
+func assertUniqueClusterRBACAcrossNamespaces(t *testing.T) {
+	stackName := "duplicate-stack"
+	nsA := "monitoring-rbac-a"
+	nsB := "monitoring-rbac-b"
+
+	for _, ns := range []string{nsA, nsB} {
+		ns := ns
+		err := f.K8sClient.Create(context.Background(), &corev1.Namespace{
+			ObjectMeta: metav1.ObjectMeta{Name: ns},
+		})
+		if err != nil && !errors.IsAlreadyExists(err) {
+			t.Fatalf("failed to create namespace %s: %v", ns, err)
+		}
+		f.CleanUp(t, func() {
+			_ = f.K8sClient.Delete(context.Background(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: ns}})
+		})
+	}
+
+	msA := monitoringStackInNamespace(t, stackName, nsA)
+	msB := monitoringStackInNamespace(t, stackName, nsB)
+
+	assert.NilError(t, f.K8sClient.Create(context.Background(), msA), "failed to create stack in %s", nsA)
+	assert.NilError(t, f.K8sClient.Create(context.Background(), msB), "failed to create stack in %s", nsB)
+
+	_ = f.GetStackWhenAvailable(t, msA.Name, msA.Namespace)
+	_ = f.GetStackWhenAvailable(t, msB.Name, msB.Namespace)
+
+	promRoleA := monitoringstack.ClusterScopedRBACName(nsA, stackName, "prometheus")
+	promRoleB := monitoringstack.ClusterScopedRBACName(nsB, stackName, "prometheus")
+	amRoleA := monitoringstack.ClusterScopedRBACName(nsA, stackName, "alertmanager")
+	amRoleB := monitoringstack.ClusterScopedRBACName(nsB, stackName, "alertmanager")
+
+	assert.Assert(t, promRoleA != promRoleB, "prometheus ClusterRole names must differ")
+	assert.Assert(t, amRoleA != amRoleB, "alertmanager ClusterRole names must differ")
+
+	f.AssertResourceEventuallyExists(promRoleA, "", &rbacv1.ClusterRole{})(t)
+	f.AssertResourceEventuallyExists(promRoleB, "", &rbacv1.ClusterRole{})(t)
+	f.AssertResourceEventuallyExists(amRoleA, "", &rbacv1.ClusterRole{})(t)
+	f.AssertResourceEventuallyExists(amRoleB, "", &rbacv1.ClusterRole{})(t)
+
+	assert.NilError(t, f.K8sClient.Delete(context.Background(), msA), "failed to delete stack in %s", nsA)
+	waitForStackDeletionInNamespace(stackName, nsA)
+
+	f.AssertResourceAbsent(promRoleA, "", &rbacv1.ClusterRole{})(t)
+	f.AssertResourceAbsent(amRoleA, "", &rbacv1.ClusterRole{})(t)
+
+	// Remaining stack must keep its cluster-scoped RBAC (COO-2520 regression).
+	f.AssertResourceEventuallyExists(promRoleB, "", &rbacv1.ClusterRole{})(t)
+	f.AssertResourceEventuallyExists(amRoleB, "", &rbacv1.ClusterRole{})(t)
+	_ = f.GetStackWhenAvailable(t, msB.Name, msB.Namespace)
+}
+
+func monitoringStackInNamespace(t *testing.T, name, namespace string) *stack.MonitoringStack {
+	t.Helper()
+	ms := &stack.MonitoringStack{
+		TypeMeta: metav1.TypeMeta{
+			APIVersion: stack.GroupVersion.String(),
+			Kind:       "MonitoringStack",
+		},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      name,
+			Namespace: namespace,
+		},
+		Spec: stack.MonitoringStackSpec{
+			ResourceSelector: &metav1.LabelSelector{},
+		},
+	}
+	f.CleanUp(t, func() {
+		_ = f.K8sClient.Delete(context.Background(), ms)
+		_ = waitForStackDeletionInNamespace(name, namespace)
+	})
+	return ms
+}
+
+func waitForStackDeletionInNamespace(name, namespace string) error {
+	return wait.PollUntilContextTimeout(context.Background(), 5*time.Second, framework.DefaultTestTimeout, true, func(ctx context.Context) (bool, error) {
+		key := types.NamespacedName{Name: name, Namespace: namespace}
+		var ms stack.MonitoringStack
+		err := f.K8sClient.Get(context.Background(), key, &ms)
+		return errors.IsNotFound(err), nil
+	})
 }
